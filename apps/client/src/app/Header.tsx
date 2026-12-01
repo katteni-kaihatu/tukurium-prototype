@@ -236,6 +236,14 @@ function SessionItems({ session }: { session: SessionInfo }) {
             </svg>
           </button>
         </fieldset>
+        <button
+          type="button"
+          className={styles.placeButton}
+          title="アイテムのウィンドウを開いて、セッションに出すものを選ぶ"
+          onClick={() => useMainMenu.getState().showWindow("items")}
+        >
+          <span aria-hidden="true">＋</span>出す
+        </button>
       </div>
       <div className={styles.items}>
         {items.length === 0 ? (
