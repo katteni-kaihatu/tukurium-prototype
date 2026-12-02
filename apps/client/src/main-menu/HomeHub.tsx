@@ -43,15 +43,6 @@ export function HomeHub({ active }: { active: boolean }) {
   };
   return (
     <>
-      <div className={styles.pageHeader}>
-        <div>
-          <h1>ホーム</h1>
-          <p className={styles.muted}>{myName}さん、今日はどこで過ごしますか。</p>
-        </div>
-        <span className={styles.eyebrow}>
-          {session ? "セッションに参加中" : "集まる場所を見つけよう"}
-        </span>
-      </div>
       {closedReason && (
         <p className={styles.notice} role="status">
           {closedReason}

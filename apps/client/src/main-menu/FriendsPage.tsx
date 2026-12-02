@@ -63,22 +63,18 @@ export function FriendsPage({ active }: { active: boolean }) {
   const perform = (action: () => Promise<unknown>) => void changeSocial(action);
   return (
     <>
-      <div className={styles.pageHeader}>
-        <div>
-          <h1>フレンド</h1>
-          <p className={styles.muted}>いまの様子と、集まっている場所を見る。</p>
+      {/* 表示の切り替えと追加を 1 行に並べる。切り替えは「すべて」だけで、ほかはボタンだけ置く（ADR 0064） */}
+      <div className={styles.tabsRow}>
+        <div className={styles.tabs}>
+          {["すべて", "フレンドの今", "フォロワー", "フォロー中", "ブロック中"].map((label, i) => (
+            <button key={label} type="button" aria-pressed={i === 0}>
+              {label}
+            </button>
+          ))}
         </div>
         <button type="button" className={styles.primary} onClick={() => setAdding(!adding)}>
           フレンドを追加
         </button>
-      </div>
-      {/* 表示の切り替え。いまは「すべて」だけで、ほかはボタンだけ置く（ADR 0064） */}
-      <div className={styles.tabs}>
-        {["すべて", "フレンドの今", "フォロワー", "フォロー中", "ブロック中"].map((label, i) => (
-          <button key={label} type="button" aria-pressed={i === 0}>
-            {label}
-          </button>
-        ))}
       </div>
       <div className={styles.myStatus}>
         <div>

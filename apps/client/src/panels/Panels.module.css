@@ -20,11 +20,14 @@
   transform-origin: 0 0;
 }
 
-/* 最大化（ページ）。左のメニュー・上の札・右の欄を避けた作業領域いっぱいに広げる */
+/*
+ * 最大化（ページ）。左のメニューと右の欄を避けて広げる。
+ * 左上の札と左の欄（プレイヤーなど）は避けず、その上に重ねる（重なりは PanelLayer の PAGE_LAYER）。
+ */
 .host[data-maximized] {
   position: fixed;
-  left: var(--app-content-left);
-  top: var(--app-panel-top);
+  left: calc(var(--app-nav-right, 80px) + 16px);
+  top: 16px;
   right: var(--app-content-right);
   bottom: 16px;
   width: auto;

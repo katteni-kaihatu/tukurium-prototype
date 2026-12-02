@@ -54,20 +54,6 @@ function OwnedItems({ onMine }: { onMine(): void }) {
   };
   return (
     <div className={styles.shelf}>
-      <div className={common.pageHeader}>
-        <h1>
-          アイテム <span className={styles.total}>{all.length}</span>
-        </h1>
-        <div className={common.headerActions}>
-          <button type="button" className={common.button} onClick={onMine}>
-            自分のアイテム
-          </button>
-          <button type="button" className={common.button} onClick={() => menu.selectPage("market")}>
-            マーケットを見る <span aria-hidden="true">↗</span>
-          </button>
-        </div>
-      </div>
-
       <div className={styles.body} data-detail="true">
         <div className={styles.results}>
           <div className={styles.tools}>
@@ -102,6 +88,16 @@ function OwnedItems({ onMine }: { onMine(): void }) {
               }}
             >
               <Glyph kind="refresh" />
+            </button>
+            <button type="button" className={common.button} onClick={onMine}>
+              自分のアイテム
+            </button>
+            <button
+              type="button"
+              className={common.button}
+              onClick={() => menu.selectPage("market")}
+            >
+              マーケットを見る <span aria-hidden="true">↗</span>
             </button>
           </div>
 

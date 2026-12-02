@@ -154,6 +154,19 @@
   flex: 1;
   min-width: 0;
 }
+/* ボタンを並べた検索の行。狭いときは折り返す */
+.toolbarWrap,
+.toolbarTop {
+  flex-wrap: wrap;
+}
+.toolbarWrap input,
+.toolbarTop input {
+  min-width: 200px;
+}
+/* 画面のいちばん上に置くときは、上の余白をなくす */
+.toolbarTop {
+  margin-top: 0;
+}
 .menu input,
 .menu textarea,
 .menu select {
@@ -696,6 +709,18 @@
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 14px;
+}
+/* 表示の切り替えと、右の操作を 1 行に並べる */
+.tabsRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.tabsRow .tabs {
+  margin-bottom: 0;
 }
 .tabs button {
   height: 32px;
