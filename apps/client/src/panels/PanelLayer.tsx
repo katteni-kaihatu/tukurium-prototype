@@ -31,6 +31,22 @@ export interface PanelPlacement {
 
 /** これより小さくはできない。タイトルと、中身が少し残る大きさ。 */
 let front = 10;
+/**
+ * ページ（最大化したパネル）を出している間の重なりの底上げ。左上の札（z-index 1000000）と
+ * 左の欄より上にページを重ね、ページの前に出したウィンドウは、さらにその上に置く。
+ */
+const PAGE_LAYER = 1000001;
+
+/** 重なりの順を最前面にする */
+function raise(el: HTMLElement) {
+  el.dataset.front = String(++front);
+  applyLayer(el);
+}
+
+function applyLayer(el: HTMLElement) {
+  const base = Number(el.dataset.front) || 0;
+  el.style.zIndex = String(base + (el.dataset.overPage !== undefined ? PAGE_LAYER : 0));
+}
 const MIN_PANEL_WIDTH = 280;
 const MIN_PANEL_HEIGHT = 160;
 /** ドラッグで際限なく大きくならないようにする上限 */
@@ -56,7 +72,8 @@ export interface PanelSpec {
   /** 付属パネル。本体の右にくっつき、本体と一緒に動く（2D でも 3D でも）。閉じずに折りたたむ */
   drawer?: PanelDrawerSpec;
   /**
-   * 最大化している（ページ）。画面に固定し、メニューと欄を避けた作業領域いっぱいに広げる。
+   * 最大化している（ページ）。画面に固定し、左のメニューと右の欄を避けて広げる。
+   * 左上の札と左の欄の上に重ねる。
    * キャンバスの拡大・縮小は効かせない。元の位置と大きさは覚えておき、戻すとそこに戻る。
    */
   maximized?: boolean;
@@ -189,14 +206,14 @@ export function PanelLayer({
       created.dataset.panelId = id;
       // 触ったパネルを最前面に出す
       created.addEventListener("pointerdown", () => {
-        created.style.zIndex = String(++front);
+        raise(created);
         specs.current.find((p) => p.id === id)?.onActivate?.();
       });
       created.addEventListener("focusin", () => {
-        created.style.zIndex = String(++front);
+        raise(created);
         specs.current.find((p) => p.id === id)?.onActivate?.();
       });
-      created.style.zIndex = String(++front);
+      raise(created);
       elements.current.set(id, created);
       el = created;
     }
@@ -236,12 +253,17 @@ export function PanelLayer({
       flat.current.delete(id);
     }
     const view = canvasView();
+    // ページを出している間は、この層のパネルをまとめて札と左の欄より上に上げる
+    const pageShown = !hidden && panels.some((p) => p.maximized && !p.hidden);
     for (const p of panels) {
       const st = stateOf(p);
       const el = elementFor(p.id);
+      if (pageShown) el.dataset.overPage = "";
+      else delete el.dataset.overPage;
+      applyLayer(el);
       if (p.focusKey !== undefined && focusKeys.current.get(p.id) !== p.focusKey) {
         focusKeys.current.set(p.id, p.focusKey);
-        el.style.zIndex = String(++front);
+        raise(el);
       }
       el.style.width = `${st.width}px`;
       el.style.height = st.height == null ? "" : `${st.height}px`;
