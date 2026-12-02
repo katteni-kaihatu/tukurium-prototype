@@ -55,9 +55,6 @@ function OwnedItems({ onMine }: { onMine(): void }) {
   return (
     <div className={styles.shelf}>
       <div className={common.pageHeader}>
-        <h1>
-          アイテム <span className={styles.total}>{all.length}</span>
-        </h1>
         <div className={common.headerActions}>
           <button type="button" className={common.button} onClick={onMine}>
             自分のアイテム

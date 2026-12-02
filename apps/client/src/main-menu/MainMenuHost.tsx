@@ -149,15 +149,7 @@ function ToolContent({ id }: { id: ToolWindow }) {
         ) : id === "worlds" ? (
           <WorldsPage />
         ) : id === "library" ? (
-          <>
-            <div className={styles.pageHeader}>
-              <div>
-                <h1>ライブラリ</h1>
-                <p className={styles.muted}>リリースを、制作やセッションで使う。</p>
-              </div>
-            </div>
-            <LibraryPanel active={visible} />
-          </>
+          <LibraryPanel active={visible} />
         ) : (
           <ProjectBrowser
             key={owner}

@@ -22,10 +22,6 @@ export function SessionsPage() {
   return (
     <>
       <div className={styles.pageHeader}>
-        <div>
-          <h1>セッション</h1>
-          <p className={styles.muted}>誰がいるかを見て、集まる場所を選ぶ。</p>
-        </div>
         <button className={styles.primary} type="button" onClick={() => setCreating(!creating)}>
           セッションを作る
         </button>

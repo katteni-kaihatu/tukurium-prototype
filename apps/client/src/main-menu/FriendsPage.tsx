@@ -64,10 +64,6 @@ export function FriendsPage({ active }: { active: boolean }) {
   return (
     <>
       <div className={styles.pageHeader}>
-        <div>
-          <h1>フレンド</h1>
-          <p className={styles.muted}>いまの様子と、集まっている場所を見る。</p>
-        </div>
         <button type="button" className={styles.primary} onClick={() => setAdding(!adding)}>
           フレンドを追加
         </button>

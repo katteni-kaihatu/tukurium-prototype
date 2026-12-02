@@ -115,17 +115,18 @@ export function WorldsPage() {
         </button>
       )}
       <div className={styles.pageHeader}>
-        <div>
-          <h1>{view === "mine" ? "自分のワールド" : "ワールド"}</h1>
-          <p className={styles.muted}>
-            {view === "mine"
-              ? "自分が作ったワールドです。マーケットに出していない非公開のワールドは、ここだけに出て、自分だけが開けます。"
-              : "マーケットにあるワールドです。無料のものと購入したものを開けます。有料のワールドは、マーケットで購入してから開けます。"}
-            {session
-              ? " 変える前に、セッションの全員へ3秒のカウントダウンが出ます。"
-              : " 選んだワールドで、新しいセッションを開けます。"}
-          </p>
-        </div>
+        {/* 「ワールド」の見出しはタイトルバーと重なるので、自分のワールドのときだけ出す */}
+        {view === "mine" && (
+          <div>
+            <h1>自分のワールド</h1>
+            <p className={styles.muted}>
+              自分が作ったワールドです。マーケットに出していない非公開のワールドは、ここだけに出て、自分だけが開けます。
+              {session
+                ? " 変える前に、セッションの全員へ3秒のカウントダウンが出ます。"
+                : " 選んだワールドで、新しいセッションを開けます。"}
+            </p>
+          </div>
+        )}
         {view === "market" && (
           <div className={styles.headerActions}>
             <button className={styles.button} type="button" onClick={() => choose("mine")}>
