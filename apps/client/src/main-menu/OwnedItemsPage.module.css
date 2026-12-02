@@ -23,6 +23,7 @@
 }
 .tools {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 18px;
 }
@@ -31,7 +32,8 @@
   align-items: center;
   flex: 1;
   gap: 10px;
-  min-width: 0;
+  /* 狭いときは、ボタンを次の行に送ってでも、これだけの幅を残す */
+  min-width: 160px;
   padding: 0 12px;
   border: 1px solid var(--c-line);
   border-radius: 9px;

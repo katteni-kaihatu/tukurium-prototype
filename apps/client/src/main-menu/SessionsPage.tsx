@@ -21,7 +21,21 @@ export function SessionsPage() {
   const chosen = list.find((s) => s.id === selected.sessions) ?? list[0];
   return (
     <>
-      <div className={styles.pageHeader}>
+      <div className={`${styles.toolbar} ${styles.toolbarTop}`}>
+        <input
+          aria-label="セッションを検索"
+          placeholder="セッション名・参加者で検索"
+          value={queries.sessions}
+          onChange={(e) => useMainMenu.getState().setQuery("sessions", e.target.value)}
+        />
+        <button
+          className={styles.button}
+          type="button"
+          disabled={status !== "online"}
+          onClick={() => client.send({ t: "sessions.list" })}
+        >
+          更新
+        </button>
         <button className={styles.primary} type="button" onClick={() => setCreating(!creating)}>
           セッションを作る
         </button>
@@ -60,22 +74,6 @@ export function SessionsPage() {
           </button>
         </form>
       )}
-      <div className={styles.toolbar}>
-        <input
-          aria-label="セッションを検索"
-          placeholder="セッション名・参加者で検索"
-          value={queries.sessions}
-          onChange={(e) => useMainMenu.getState().setQuery("sessions", e.target.value)}
-        />
-        <button
-          className={styles.button}
-          type="button"
-          disabled={status !== "online"}
-          onClick={() => client.send({ t: "sessions.list" })}
-        >
-          更新
-        </button>
-      </div>
       {sessionError && (
         <p role="alert" className={styles.error}>
           {sessionError}
