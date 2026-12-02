@@ -1043,10 +1043,13 @@ function TagInput({ value, onChange }: { value: string[]; onChange(next: string[
   );
 }
 
-export function ItemAction({ work, item }: { work: Work | null; item?: OwnedItem }) {
+/**
+ * アイテムの操作（入手・取り出す・ワールドを見る）の状態。押せないときは reason に理由が入る。
+ * 文字のボタン（ItemAction）とアイコンのボタン（所持アイテムのカード）で同じものを使う。
+ */
+export function useItemAction(work: Work | null, item?: OwnedItem) {
   const { busy, ownedLoaded, ownedError, retry } = useCatalog();
   const { session, status, me } = useApp();
-  const reasonId = useId();
   const allowed = !!work && (work.perms.use || work.owner === me?.id);
   const world = work?.outputKind === "world";
   const unavailable = item ? !item.available : !work?.latest || !allowed;
@@ -1063,6 +1066,28 @@ export function ItemAction({ work, item }: { work: Work | null; item?: OwnedItem
           : busy
             ? "操作の完了を待っています…"
             : null;
+  const label =
+    busy === work?.id
+      ? "処理しています…"
+      : item && world
+        ? "ワールドを見る"
+        : item
+          ? session
+            ? "取り出す"
+            : "セッションを選ぶ"
+          : "入手する";
+  const run = () =>
+    item && world
+      ? openWorldPage(item.workId)
+      : item
+        ? void takeOut(item)
+        : work && void acquire(work);
+  return { reason, label, run };
+}
+
+export function ItemAction({ work, item }: { work: Work | null; item?: OwnedItem }) {
+  const reasonId = useId();
+  const { reason, label, run } = useItemAction(work, item);
   return (
     <>
       <button
@@ -1071,23 +1096,9 @@ export function ItemAction({ work, item }: { work: Work | null; item?: OwnedItem
         disabled={!!reason}
         title={reason ?? undefined}
         aria-describedby={reason ? reasonId : undefined}
-        onClick={() =>
-          item && world
-            ? openWorldPage(item.workId)
-            : item
-              ? void takeOut(item)
-              : work && void acquire(work)
-        }
+        onClick={run}
       >
-        {busy === work?.id
-          ? "処理しています…"
-          : item && world
-            ? "ワールドを見る"
-            : item
-              ? session
-                ? "取り出す"
-                : "セッションを選ぶ"
-              : "入手する"}
+        {label}
       </button>
       {reason && (
         <span className={styles.caption} id={reasonId}>

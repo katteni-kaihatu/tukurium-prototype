@@ -57,7 +57,6 @@
 }
 .search button,
 .iconButton,
-.viewSwitch button,
 .favorite {
   display: inline-flex;
   align-items: center;
@@ -108,8 +107,7 @@
   font: 11px var(--font-mono);
   opacity: 0.75;
 }
-.tagFilters,
-.cardTags {
+.tagFilters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -178,19 +176,6 @@
   padding: 6px 24px 6px 8px;
   font-size: 11px;
 }
-.viewSwitch {
-  display: flex;
-  gap: 3px;
-}
-.viewSwitch button {
-  width: 30px;
-  height: 30px;
-}
-.viewSwitch button[aria-pressed="true"] {
-  background: var(--c-brand-soft);
-  color: var(--c-brand);
-  border-color: var(--c-brand-soft);
-}
 .body {
   display: grid;
   gap: 20px;
@@ -202,15 +187,17 @@
 .results {
   min-width: 0;
 }
+/* カードは決まった大きさで並べる */
 .items {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
+  grid-template-columns: repeat(auto-fill, 160px);
   align-items: start;
   gap: 14px;
 }
 .card {
   position: relative;
   min-width: 0;
+  height: 196px;
   border: 1px solid var(--c-line-2);
   border-radius: 11px;
   background: var(--c-paper);
@@ -239,18 +226,20 @@
   padding: 12px 12px 8px;
   width: 100%;
 }
+.cardInfo strong,
+.cardInfo > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cardInfo strong {
   font-size: 13px;
   line-height: 1.5;
-  overflow-wrap: anywhere;
 }
-.version {
+.badges {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 6px;
-  font: 10px var(--font-mono);
-  color: var(--c-ink-4);
+  min-height: 14px;
 }
 .unavailable {
   color: #962f3b;
@@ -343,22 +332,46 @@
 .favorite:where([aria-pressed="true"]) svg {
   fill: var(--c-brand);
 }
-.cardTags {
-  padding: 0 12px 8px;
-}
-.cardTags .tag {
-  font-size: 10px;
-  padding: 3px 6px;
-}
+/* 取り出すボタン。サムネイルの右下に重ねる */
 .cardAction {
-  display: grid;
-  gap: 5px;
-  padding: 3px 12px 12px;
+  position: absolute;
+  top: 68px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--c-brand);
+  color: var(--c-paper);
+  box-shadow: 0 2px 6px rgba(15, 25, 40, 0.25);
 }
-.cardAction > button {
-  min-height: 32px;
-  padding: 6px 9px;
-  font-size: 11px;
+.cardAction:hover:not(:disabled) {
+  background: #4c2f44;
+}
+.cardAction:disabled {
+  background: var(--c-ink-4);
+  cursor: not-allowed;
+}
+.cardAction:focus-visible {
+  outline: 2px solid var(--c-brand);
+  outline-offset: 2px;
+}
+/* 詳細の、マーケットのページへのリンク */
+.marketLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-brand);
+  font-size: 12px;
+  text-decoration: underline;
 }
 .detail {
   overflow: hidden;
@@ -441,37 +454,6 @@
 .empty p {
   font-size: 12px;
 }
-.storageNote {
-  display: flex;
-  gap: 6px;
-  align-items: flex-start;
-  margin: 20px 0 0;
-  color: var(--c-ink-4);
-  font-size: 10px;
-}
-.storageNote svg {
-  width: 13px;
-  height: 13px;
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-.destination {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding-top: 12px;
-  border-top: 1px solid var(--c-line-2);
-  color: var(--c-ink-3);
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-.onlineDot {
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--c-green);
-}
 .srOnly {
   position: absolute;
   width: 1px;
@@ -480,53 +462,6 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-.items[data-layout="list"] {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-.items[data-layout="list"] .card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  padding: 10px;
-  column-gap: 12px;
-}
-.items[data-layout="list"] .cardOpen {
-  flex-direction: row;
-  align-items: center;
-  padding-right: 28px;
-}
-.items[data-layout="list"] .visual {
-  width: 64px;
-  height: 64px;
-  flex-shrink: 0;
-  gap: 2px;
-  border-radius: 6px;
-}
-.items[data-layout="list"] .visual > svg {
-  width: 20px;
-  height: 20px;
-}
-.items[data-layout="list"] .visual > span {
-  font-size: 16px;
-}
-.items[data-layout="list"] .cardInfo {
-  padding: 0 10px;
-}
-.items[data-layout="list"] .favorite {
-  top: 9px;
-  right: 120px;
-}
-.items[data-layout="list"] .cardTags {
-  grid-column: 1;
-  padding: 8px 0 0 74px;
-}
-.items[data-layout="list"] .cardAction {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  padding: 0;
-  width: 106px;
 }
 @container (max-width: 720px) {
   .body[data-detail="true"] {
@@ -545,7 +480,7 @@
 }
 @container (max-width: 460px) {
   .items {
-    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    grid-template-columns: repeat(auto-fill, 140px);
     gap: 10px;
   }
   .available {
@@ -554,29 +489,10 @@
   .sort {
     margin-left: auto;
   }
-  .items[data-layout="list"] .card {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .items[data-layout="list"] .cardOpen {
-    padding-right: 26px;
-  }
-  .items[data-layout="list"] .favorite {
-    right: 7px;
-  }
-  .items[data-layout="list"] .cardAction {
-    grid-column: 1;
-    grid-row: auto;
-    width: auto;
-    padding: 10px 0 0 74px;
-  }
 }
 
-.tagFilters,
-.viewSwitch {
+.tagFilters {
   min-width: 0;
   margin: 0;
   border: 0;
-}
-.viewSwitch {
-  padding: 0;
 }

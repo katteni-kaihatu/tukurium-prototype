@@ -2,15 +2,16 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AvatarFace } from "../app/AvatarFace";
 import { useApp } from "../app/store";
+import { CreateSessionDialog } from "./CreateSessionDialog";
 import styles from "./MainMenu.module.css";
+import m from "./Market.module.css";
 import { enterSession } from "./sessionActions";
 import { useMainMenu } from "./store";
 
 export function SessionsPage() {
-  const { sessions, sessionsLoaded, session, status, myName, client, me } = useApp();
+  const { sessions, sessionsLoaded, session, status, client, me } = useApp();
   const { queries, selected, pendingSession, sessionError, editAfterJoin } = useMainMenu();
   const [creating, setCreating] = useState(false);
-  const [name, setName] = useState(`${myName} の作業部屋`);
   const navigate = useNavigate();
   const query = queries.sessions.trim().toLocaleLowerCase();
   const list = sessions.filter((s) =>
@@ -36,7 +37,12 @@ export function SessionsPage() {
         >
           更新
         </button>
-        <button className={styles.primary} type="button" onClick={() => setCreating(!creating)}>
+        <button
+          className={styles.primary}
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setCreating(true)}
+        >
           セッションを作る
         </button>
       </div>
@@ -52,28 +58,7 @@ export function SessionsPage() {
           </button>
         </p>
       )}
-      {creating && (
-        <form
-          className={styles.form}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (name.trim())
-              void enterSession({ t: "session.create", name: name.trim() }, navigate);
-          }}
-        >
-          <label>
-            セッションの名前
-            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={64} required />
-          </label>
-          <button
-            className={styles.primary}
-            type="submit"
-            disabled={status !== "online" || pendingSession}
-          >
-            作って参加する
-          </button>
-        </form>
-      )}
+      {creating && <CreateSessionDialog onClose={() => setCreating(false)} />}
       {sessionError && (
         <p role="alert" className={styles.error}>
           {sessionError}
@@ -96,23 +81,35 @@ export function SessionsPage() {
                   : "開いているセッションはありません。新しく作れます。"}
               </p>
             )}
-            {list.map((s) => (
-              <button
-                type="button"
-                key={s.id}
-                className={styles.listCard}
-                aria-pressed={chosen?.id === s.id}
-                onClick={() => useMainMenu.getState().select("sessions", s.id)}
-              >
-                <span className={styles.eyebrow}>
-                  {session?.id === s.id ? "参加中" : `${s.count}人が参加中`}
-                </span>
-                <strong>{s.name}</strong>
-                <span className={styles.muted}>
-                  {s.participants.map((p) => p.name).join("・") || "参加者を待っています"}
-                </span>
-              </button>
-            ))}
+            <div className={`${m.grid} ${m.sessionGrid}`}>
+              {list.map((s) => (
+                <button
+                  type="button"
+                  key={s.id}
+                  className={m.card}
+                  aria-pressed={chosen?.id === s.id}
+                  aria-label={s.name}
+                  onClick={() => useMainMenu.getState().select("sessions", s.id)}
+                >
+                  <span className={`${m.cardArt} ${m.sessionArt}`}>
+                    {s.participants.slice(0, 4).map((p) => (
+                      <span key={p.id} className={`${styles.avatar} ${styles.sessionFace}`}>
+                        <AvatarFace user={p} />
+                      </span>
+                    ))}
+                    <span className={m.kindTag}>
+                      {session?.id === s.id ? "参加中" : `${s.count}人`}
+                    </span>
+                  </span>
+                  <span className={m.cardCopy}>
+                    <b>{s.name}</b>
+                    <span className={m.author}>
+                      {s.participants.map((p) => p.name).join("・") || "参加者を待っています"}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
           {chosen && (
             <aside className={styles.detail} aria-label="セッションの詳細">

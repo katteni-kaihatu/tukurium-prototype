@@ -251,6 +251,16 @@
   font-size: 13px;
   margin-top: 12px;
 }
+/* 詳細の操作。幅いっぱいに縦に並べ、長い文字は折り返す */
+.detailActions {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.detailActions > button {
+  width: 100%;
+  white-space: normal;
+}
 .people {
   list-style: none;
   padding: 0;
@@ -630,6 +640,13 @@
   gap: 12px;
   padding: 12px 14px;
   border-radius: 14px;
+}
+/* セッションのカードの絵に並べる、参加者の顔 */
+.sessionFace {
+  width: 40px;
+  height: 40px;
+  font-size: 15px;
+  background: var(--c-paper);
 }
 .friendRow .avatar,
 .friendCard .avatar {

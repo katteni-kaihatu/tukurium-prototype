@@ -845,6 +845,9 @@
 .switch:disabled {
   opacity: 0.6;
 }
+.dialogSmall {
+  width: min(440px, calc(100vw - 32px));
+}
 .dialog::backdrop {
   background: rgba(30, 28, 24, 0.32);
 }
@@ -992,4 +995,14 @@
   .fields {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* セッションの一覧。カードは決まった幅で並べ、絵には参加者の顔を並べる */
+.sessionGrid {
+  grid-template-columns: repeat(auto-fill, 190px);
+}
+.sessionArt {
+  gap: 6px;
+  --kind: var(--c-brand);
+  --kind-soft: var(--c-brand-soft);
 }
