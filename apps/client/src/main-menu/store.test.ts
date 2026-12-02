@@ -55,3 +55,75 @@ describe("本人のウィンドウ", () => {
     expect(useMainMenu.getState().open).toBe(false);
   });
 });
+
+describe("ページ（最大化したウィンドウ）", () => {
+  it("メニューから開くとページにしてメニューを広げ、前のページは隠す", () => {
+    const menu = useMainMenu.getState();
+    menu.openPage("friends");
+    menu.openPage("items");
+    expect(useMainMenu.getState()).toMatchObject({
+      navExpanded: true,
+      activeWindow: "items",
+      order: ["items"],
+      windows: {
+        friends: { open: false, maximized: true },
+        items: { open: true, maximized: true },
+      },
+    });
+  });
+  it("元の大きさに戻すとウィンドウにしてメニューをたたみ、ほかのウィンドウとは並べられる", () => {
+    const menu = useMainMenu.getState();
+    menu.openPage("friends");
+    menu.restore("friends");
+    menu.openPage("items");
+    expect(useMainMenu.getState()).toMatchObject({
+      navExpanded: true,
+      windows: {
+        friends: { open: true, maximized: false },
+        items: { open: true, maximized: true },
+      },
+    });
+    menu.restore("items");
+    expect(useMainMenu.getState().navExpanded).toBe(false);
+  });
+  it("ウィンドウを最大化しても、ページは 1 つだけになる。メニューの形は変えない", () => {
+    const menu = useMainMenu.getState();
+    menu.openPage("market");
+    menu.setNavExpanded(false);
+    menu.showWindow("friends", true, false);
+    menu.maximize("friends");
+    expect(useMainMenu.getState()).toMatchObject({
+      navExpanded: false,
+      windows: {
+        market: { open: false },
+        friends: { open: true, maximized: true },
+      },
+    });
+  });
+  it("ページの中から別の画面へ移るときはページのまま、ページがなければ前の形で開く", () => {
+    const menu = useMainMenu.getState();
+    menu.selectPage("market");
+    expect(useMainMenu.getState().windows.market.maximized).toBe(false);
+    menu.close("market");
+    menu.openPage("home");
+    menu.selectPage("market");
+    expect(useMainMenu.getState()).toMatchObject({
+      windows: { home: { open: false }, market: { open: true, maximized: true } },
+    });
+    menu.showProject("/u/me");
+    expect(useMainMenu.getState().windows.projects).toMatchObject({ open: true, maximized: true });
+  });
+  it("ステータスとアカウントは、いつもウィンドウで開く", () => {
+    const menu = useMainMenu.getState();
+    menu.openPage("home");
+    menu.openPage("status");
+    menu.maximize("account");
+    expect(useMainMenu.getState()).toMatchObject({
+      windows: {
+        home: { open: true, maximized: true },
+        status: { open: true, maximized: false },
+        account: { open: false, maximized: false },
+      },
+    });
+  });
+});

@@ -3,11 +3,11 @@ import { Header } from "../app/Header";
 import { useMainMenu } from "../main-menu/store";
 import styles from "./HomePage.module.css";
 
-/** 参加前はホームウィンドウを開く。 */
+/** 参加前はホームをページで開く。 */
 export function HomePage() {
   const open = useMainMenu((s) => s.open);
   useEffect(() => {
-    useMainMenu.getState().show("home");
+    useMainMenu.getState().showWindow("home", true, true);
   }, []);
   return (
     <div className={styles.page}>
@@ -20,7 +20,10 @@ export function HomePage() {
             <button
               type="button"
               className={styles.primary}
-              onClick={() => useMainMenu.getState().show()}
+              onClick={() => {
+                const menu = useMainMenu.getState();
+                menu.showWindow(menu.page, true, true);
+              }}
             >
               ホームを開く
             </button>
