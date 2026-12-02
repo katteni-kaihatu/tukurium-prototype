@@ -5,12 +5,10 @@ export interface ItemLabels {
   favorite: boolean;
 }
 export type ShelfSort = "newest" | "name" | "author";
-type ShelfLayout = "grid" | "list";
 type ShelfFilter = "all" | "favorites";
 interface ShelfPreferences {
   labels: Record<string, ItemLabels>;
   sort: ShelfSort;
-  layout: ShelfLayout;
 }
 interface ItemShelf extends ShelfPreferences {
   owner: string | null;
@@ -22,13 +20,12 @@ interface ItemShelf extends ShelfPreferences {
   toggleFavorite(id: string): void;
   toggleTag(tag: string): void;
   setSort(sort: ShelfSort): void;
-  setLayout(layout: ShelfLayout): void;
   clearFilters(): void;
 }
 
 const normalize = (value: string) => value.normalize("NFKC").toLocaleLowerCase();
 const key = (owner: string) => `tukurium.item-shelf.v1:${owner}`;
-const empty = (): ShelfPreferences => ({ labels: {}, sort: "newest", layout: "grid" });
+const empty = (): ShelfPreferences => ({ labels: {}, sort: "newest" });
 
 function read(owner: string): ShelfPreferences {
   const raw = localStorage.getItem(key(owner));
@@ -46,16 +43,15 @@ function read(owner: string): ShelfPreferences {
   return {
     labels,
     sort: value.sort === "name" || value.sort === "author" ? value.sort : "newest",
-    layout: value.layout === "list" ? "list" : "grid",
   };
 }
 
-/** お気に入りと表示方法だけをブラウザに保存する。公開タグは作品から読む。 */
+/** お気に入りと並べ替えだけをブラウザに保存する。公開タグは作品から読む。 */
 export const useItemShelf = create<ItemShelf>((set, get) => {
   const save = (patch: Partial<ShelfPreferences>) => {
     const state = get();
     if (!state.owner) return;
-    const next = { labels: state.labels, sort: state.sort, layout: state.layout, ...patch };
+    const next = { labels: state.labels, sort: state.sort, ...patch };
     let storageError = false;
     try {
       localStorage.setItem(key(state.owner), JSON.stringify(next));
@@ -94,7 +90,6 @@ export const useItemShelf = create<ItemShelf>((set, get) => {
         tags: s.tags.includes(tag) ? s.tags.filter((t) => t !== tag) : [...s.tags, tag],
       })),
     setSort: (sort) => save({ sort }),
-    setLayout: (layout) => save({ layout }),
     clearFilters: () => set({ filter: "all", tags: [], availableOnly: false }),
   };
 });

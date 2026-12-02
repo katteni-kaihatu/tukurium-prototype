@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { useApp } from "../app/store";
 import { Thumbnail } from "../app/Thumbnail";
 import { api, type Release, type Work } from "../net/api";
 import { currentWorld } from "../session/openWorld";
 import { priceLabel, WorkArt } from "./CatalogPage";
+import { CreateSessionDialog } from "./CreateSessionDialog";
 import { refreshOwned, useCatalog } from "./catalogStore";
 import styles from "./MainMenu.module.css";
 import m from "./Market.module.css";
-import { enterSession } from "./sessionActions";
 import { useMainMenu } from "./store";
 
 /** マーケットにあるワールドから、セッションのルートワールドを選ぶ（ADR 0066） */
@@ -17,15 +16,13 @@ export function WorldsPage() {
   const session = useApp((s) => s.session);
   const me = useApp((s) => s.me);
   const status = useApp((s) => s.status);
-  const myName = useApp((s) => s.myName);
   const { queries, selected, pendingSession, sessionError } = useMainMenu();
-  const navigate = useNavigate();
   const [works, setWorks] = useState<Work[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [name, setName] = useState("");
-  const [nameEdited, setNameEdited] = useState(false);
+  /** セッションを作るモーダルで使うワールド */
+  const [creating, setCreating] = useState<{ releaseId: string; name: string } | null>(null);
   const waiting = useRef(false);
   /** マーケットにあるワールドの一覧か、自分のワールド（登録していない非公開のものも含む）の一覧か */
   const [view, setView] = useState<"market" | "mine">("market");
@@ -88,9 +85,6 @@ export function WorldsPage() {
       setView("market");
   }, [view, loaded, selected.worlds, works]);
   const open = currentWorld(session?.placements ?? []);
-  useEffect(() => {
-    if (!nameEdited) setName((chosen?.name ?? `${myName} のワールド`).slice(0, 64));
-  }, [chosen?.name, myName, nameEdited]);
 
   const shownError = session ? actionError : (actionError ?? sessionError);
   // 自分のワールドは最新のリリースを、マーケットのワールドは公開中の版を開く
@@ -259,11 +253,6 @@ export function WorldsPage() {
               changing={session?.worldChange?.releaseId === releaseOf(chosen)?.id}
               canUse={chosen.perms.use || chosen.owner === me?.id}
               locked={!chosen.unlocked}
-              name={name}
-              onName={(value) => {
-                setNameEdited(true);
-                setName(value);
-              }}
               offline={status !== "online"}
               pending={pendingSession}
               onChange={() => {
@@ -272,14 +261,11 @@ export function WorldsPage() {
               }}
               onCreate={() => {
                 const releaseId = releaseOf(chosen)?.id;
-                if (!releaseId || !name.trim()) return;
-                void enterSession(
-                  { t: "session.create", name: name.trim(), worldReleaseId: releaseId },
-                  navigate,
-                );
+                if (releaseId) setCreating({ releaseId, name: chosen.name });
               }}
             />
           )}
+          {creating && <CreateSessionDialog world={creating} onClose={() => setCreating(null)} />}
         </div>
       )}
     </>
@@ -295,8 +281,6 @@ function WorldDetail({
   changing,
   canUse,
   locked,
-  name,
-  onName,
   offline,
   pending,
   onChange,
@@ -313,8 +297,6 @@ function WorldDetail({
   canUse: boolean;
   /** マーケットで有料で、まだ入手していない */
   locked: boolean;
-  name: string;
-  onName(value: string): void;
   offline: boolean;
   pending: boolean;
   onChange(): void;
@@ -347,41 +329,33 @@ function WorldDetail({
             マーケットで購入する
           </button>
         </>
-      ) : inSession ? (
-        opened ? (
-          <p>このワールドを開いています。</p>
-        ) : (
+      ) : (
+        <div className={styles.detailActions}>
+          {inSession &&
+            (opened ? (
+              <p>このワールドを開いています。</p>
+            ) : (
+              <button
+                type="button"
+                className={styles.primary}
+                disabled={!releaseId || !canUse || offline || pending || changing}
+                title={canUse ? "3秒後に、セッションの全員のワールドが変わります" : undefined}
+                onClick={onChange}
+              >
+                {changing ? "まもなく変わります" : "このワールドに変える"}
+              </button>
+            ))}
           <button
             type="button"
-            className={styles.primary}
-            disabled={!releaseId || !canUse || offline || pending || changing}
-            title={canUse ? "3秒後に、セッションの全員のワールドが変わります" : undefined}
-            onClick={onChange}
+            className={inSession ? styles.button : styles.primary}
+            aria-haspopup="dialog"
+            disabled={!releaseId || !canUse || offline || pending}
+            title={canUse ? "このワールドで、新しいセッションを作ります" : undefined}
+            onClick={onCreate}
           >
-            {changing ? "まもなく変わります" : "このワールドに変える"}
+            このワールドで新しいセッションを作る
           </button>
-        )
-      ) : (
-        <form
-          className={styles.field}
-          onSubmit={(e) => {
-            e.preventDefault();
-            onCreate();
-          }}
-        >
-          <label>
-            セッションの名前
-            <input value={name} onChange={(e) => onName(e.target.value)} maxLength={64} required />
-          </label>
-          <button
-            className={styles.primary}
-            type="submit"
-            disabled={!releaseId || !canUse || offline || pending || !name.trim()}
-            title={canUse ? "このワールドで、新しいセッションを開きます" : undefined}
-          >
-            {pending ? "開いています…" : "このワールドでセッションを開く"}
-          </button>
-        </form>
+        </div>
       )}
     </aside>
   );

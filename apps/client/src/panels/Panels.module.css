@@ -26,7 +26,8 @@
  */
 .host[data-maximized] {
   position: fixed;
-  left: calc(var(--app-nav-right, 80px) + 16px);
+  /* 左の欄と同じ左端（メニューの右から 12px）にして、裏の欄がはみ出して見えないようにする */
+  left: calc(var(--app-nav-right, 80px) + 12px);
   top: 16px;
   right: var(--app-content-right);
   bottom: 16px;

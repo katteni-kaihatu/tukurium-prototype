@@ -379,10 +379,8 @@ export async function takeOut(item: OwnedItem, retryAttempt?: Attempt) {
       );
       client.send(attempt.request);
     });
-    if (owner === useCatalog.getState().owner)
-      useCatalog.setState({
-        message: `「${attempt.name}」を「${session.name}」に取り出しました。`,
-      });
+    // 取り出せたら、アイテムの画面を閉じて空間に戻る（知らせは出さない）
+    if (owner === useCatalog.getState().owner) useMainMenu.getState().close("items");
   } catch (e) {
     if (owner === useCatalog.getState().owner)
       useCatalog.setState({ actionError: errorMessage(e), retry: definite ? null : attempt });

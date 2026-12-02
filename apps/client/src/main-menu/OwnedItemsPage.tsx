@@ -2,10 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../app/store";
 import { Thumbnail } from "../app/Thumbnail";
 import { api, type OwnedItem, type Work } from "../net/api";
-import { CatalogNotice, ItemAction, ItemDetailsPlaceholder, priceLabel } from "./CatalogPage";
+import {
+  CatalogNotice,
+  ItemAction,
+  ItemDetailsPlaceholder,
+  priceLabel,
+  useItemAction,
+} from "./CatalogPage";
 import { refreshOwned, removeOwned, updateOwned, useCatalog } from "./catalogStore";
 import { newerRelease, shelfItems, useItemShelf } from "./itemShelf";
 import common from "./MainMenu.module.css";
+import { MenuIcon } from "./MenuIcon";
 import styles from "./OwnedItemsPage.module.css";
 import { useMainMenu } from "./store";
 import { WorkTagsEditor } from "./WorkTags";
@@ -22,7 +29,6 @@ function OwnedItems({ onMine }: { onMine(): void }) {
   const shelf = useItemShelf();
   const menu = useMainMenu();
   const status = useApp((s) => s.status);
-  const session = useApp((s) => s.session);
   useEffect(() => shelf.load(catalog.owner), [catalog.owner, shelf.load]);
   const labels = useMemo(
     () => (shelf.owner === catalog.owner ? shelf.labels : {}),
@@ -97,7 +103,8 @@ function OwnedItems({ onMine }: { onMine(): void }) {
               className={common.button}
               onClick={() => menu.selectPage("market")}
             >
-              マーケットを見る <span aria-hidden="true">↗</span>
+              <MenuIcon page="market" />
+              マーケットで探す
             </button>
           </div>
 
@@ -174,27 +181,6 @@ function OwnedItems({ onMine }: { onMine(): void }) {
                 <option value="author">作者順</option>
               </select>
             </label>
-            <fieldset className={styles.viewSwitch}>
-              <legend className={styles.srOnly}>一覧の表示方法</legend>
-              <button
-                type="button"
-                aria-label="カード表示"
-                aria-pressed={shelf.layout === "grid"}
-                disabled={!ready}
-                onClick={() => shelf.setLayout("grid")}
-              >
-                <Glyph kind="grid" />
-              </button>
-              <button
-                type="button"
-                aria-label="リスト表示"
-                aria-pressed={shelf.layout === "list"}
-                disabled={!ready}
-                onClick={() => shelf.setLayout("list")}
-              >
-                <Glyph kind="list" />
-              </button>
-            </fieldset>
           </div>
 
           {status !== "online" && (
@@ -237,7 +223,7 @@ function OwnedItems({ onMine }: { onMine(): void }) {
                 </button>
               </div>
             )}
-          <div className={styles.items} data-layout={shelf.layout}>
+          <div className={styles.items}>
             {entries.map((item) => (
               <article
                 key={item.workId}
@@ -255,15 +241,10 @@ function OwnedItems({ onMine }: { onMine(): void }) {
                   <span className={styles.cardInfo}>
                     <strong>{item.work?.name ?? "利用できないアイテム"}</strong>
                     <span className={common.caption}>{item.work?.ownerName ?? "作者不明"}</span>
-                    <span className={styles.version}>
-                      v{item.release?.version ?? "?"}
+                    <span className={styles.badges}>
                       {isPrivate(item) && <span className={styles.privateBadge}>非公開</span>}
                       {!item.available && <span className={styles.unavailable}>利用不可</span>}
-                      {newerRelease(item) && (
-                        <span className={styles.updateBadge}>
-                          v{newerRelease(item)?.version} あり
-                        </span>
-                      )}
+                      {newerRelease(item) && <span className={styles.updateBadge}>更新あり</span>}
                     </span>
                   </span>
                 </button>
@@ -277,24 +258,7 @@ function OwnedItems({ onMine }: { onMine(): void }) {
                 >
                   <Glyph kind="star" />
                 </button>
-                {!!item.work?.tags?.length && (
-                  <div className={styles.cardTags}>
-                    {item.work?.tags?.map((tag) => (
-                      <button
-                        type="button"
-                        className={styles.tag}
-                        key={tag}
-                        aria-pressed={shelf.tags.includes(tag)}
-                        onClick={() => shelf.toggleTag(tag)}
-                      >
-                        {tag}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className={styles.cardAction}>
-                  <ItemAction work={item.work} item={item} />
-                </div>
+                <CardAction work={item.work} item={item} />
               </article>
             ))}
           </div>
@@ -310,17 +274,6 @@ function OwnedItems({ onMine }: { onMine(): void }) {
           <ItemDetailsPlaceholder className={styles.detail} />
         )}
       </div>
-
-      <p className={styles.storageNote}>
-        <Glyph kind="tag" />
-        公開タグは作者が設定します。お気に入り・表示方法はこのブラウザに保存されます。
-      </p>
-      {session && (
-        <p className={styles.destination}>
-          <span className={styles.onlineDot} />
-          取り出し先: <strong>{session.name}</strong>
-        </p>
-      )}
     </div>
   );
 }
@@ -371,7 +324,6 @@ function isPrivate(item: OwnedItem) {
  */
 function MyItems({ onBack }: { onBack(): void }) {
   const status = useApp((s) => s.status);
-  const session = useApp((s) => s.session);
   const { works, loaded, error, reload } = useMyItems();
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -448,7 +400,7 @@ function MyItems({ onBack }: { onBack(): void }) {
               </p>
             </div>
           )}
-          <div className={styles.items} data-layout="grid">
+          <div className={styles.items}>
             {entries.map((work) => (
               <article
                 key={work.id}
@@ -466,12 +418,9 @@ function MyItems({ onBack }: { onBack(): void }) {
                   <span className={styles.cardInfo}>
                     <strong>{work.name}</strong>
                     <span className={common.caption}>{marketLabel(work)}</span>
-                    <span className={styles.version}>v{work.latest?.version ?? "?"}</span>
                   </span>
                 </button>
-                <div className={styles.cardAction}>
-                  <ItemAction work={work} item={ownCopy(work)} />
-                </div>
+                <CardAction work={work} item={ownCopy(work)} />
               </article>
             ))}
           </div>
@@ -500,6 +449,8 @@ function MyItems({ onBack }: { onBack(): void }) {
               <dl className={styles.metadata}>
                 <dt>取り出す版</dt>
                 <dd>v{selected.latest?.version ?? "?"}（最新）</dd>
+                <dt>最終更新日</dt>
+                <dd>{selected.latest ? dateLabel(selected.latest.createdAt) : "なし"}</dd>
                 <dt>マーケット</dt>
                 <dd>
                   {selected.market
@@ -510,18 +461,13 @@ function MyItems({ onBack }: { onBack(): void }) {
               <div className={styles.detailAction}>
                 <ItemAction work={selected} item={ownCopy(selected)} />
               </div>
+              {selected.market && <MarketLink workId={selected.id} />}
             </div>
           </aside>
         ) : (
           <ItemDetailsPlaceholder className={styles.detail} />
         )}
       </div>
-      {session && (
-        <p className={styles.destination}>
-          <span className={styles.onlineDot} />
-          取り出し先: <strong>{session.name}</strong>
-        </p>
-      )}
     </div>
   );
 }
@@ -595,7 +541,9 @@ function ItemDetails({
             <dt>最新の版</dt>
             <dd>{item.work?.latest ? `v${item.work.latest.version}` : "なし"}</dd>
             <dt>入手日</dt>
-            <dd>{new Date(item.acquiredAt).toLocaleDateString("ja-JP")}</dd>
+            <dd>{dateLabel(item.acquiredAt)}</dd>
+            <dt>最終更新日</dt>
+            <dd>{item.work?.latest ? dateLabel(item.work.latest.createdAt) : "なし"}</dd>
           </dl>
         ) : (
           <dl className={styles.metadata}>
@@ -603,6 +551,8 @@ function ItemDetails({
             <dd>v{item.release?.version ?? "?"}（最新）</dd>
             <dt>入手</dt>
             <dd>自分の作品なので不要</dd>
+            <dt>最終更新日</dt>
+            <dd>{item.work?.latest ? dateLabel(item.work.latest.createdAt) : "なし"}</dd>
           </dl>
         )}
         {newer && (
@@ -621,6 +571,7 @@ function ItemDetails({
         <div className={styles.detailAction}>
           <ItemAction work={item.work} item={item} />
         </div>
+        {item.work?.market && <MarketLink workId={item.work.id} />}
         {item.work && <WorkTagsEditor work={item.work} />}
         {held && (
           <button
@@ -634,6 +585,60 @@ function ItemDetails({
         )}
       </div>
     </aside>
+  );
+}
+
+/** 日付だけを出す（時刻は出さない） */
+function dateLabel(at: string) {
+  return new Date(at).toLocaleDateString("ja-JP");
+}
+
+/** マーケットのそのアイテムのページへ移る */
+function MarketLink({ workId }: { workId: string }) {
+  return (
+    <button
+      type="button"
+      className={styles.marketLink}
+      onClick={() => {
+        const menu = useMainMenu.getState();
+        menu.select("market", workId);
+        menu.selectPage("market");
+      }}
+    >
+      <MenuIcon page="market" />
+      マーケットで見る
+    </button>
+  );
+}
+
+/** カードのサムネイルの上に重ねる、取り出すボタン。押せない理由は名前と吹き出しで伝える */
+function CardAction({ work, item }: { work: Work | null; item: OwnedItem }) {
+  const { reason, label, run } = useItemAction(work, item);
+  const name = work?.name ?? "アイテム";
+  return (
+    <button
+      type="button"
+      className={styles.cardAction}
+      disabled={!!reason}
+      aria-label={reason ? `${name}を${label}（${reason}）` : `${name}を${label}`}
+      title={reason ?? label}
+      onClick={run}
+    >
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 13v6h14v-6" />
+      </svg>
+    </button>
   );
 }
 
@@ -657,11 +662,7 @@ function ItemThumbnail({ work }: { work: Work | null }) {
   );
 }
 
-function Glyph({
-  kind,
-}: {
-  kind: "search" | "close" | "refresh" | "star" | "tag" | "grid" | "list" | "box";
-}) {
+function Glyph({ kind }: { kind: "search" | "close" | "refresh" | "star" | "tag" | "box" }) {
   const paths = {
     search: (
       <>
@@ -682,8 +683,6 @@ function Glyph({
         <circle cx="7" cy="8" r="1" />
       </>
     ),
-    grid: <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />,
-    list: <path d="M3 4h4v4H3zM11 6h10M3 10h4v4H3zM11 12h10M3 16h4v4H3zM11 18h10" />,
     box: <path d="m3 7 9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10" />,
   };
   return (
