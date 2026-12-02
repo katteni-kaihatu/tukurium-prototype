@@ -119,10 +119,6 @@
 .pageHeader p {
   margin: 0;
 }
-/* 見出しを置かず、操作だけのときは右に寄せる */
-.pageHeader > :only-child {
-  margin-left: auto;
-}
 .button,
 .primary {
   display: inline-flex;

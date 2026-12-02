@@ -31,6 +31,12 @@ export interface PanelPlacement {
 
 /** これより小さくはできない。タイトルと、中身が少し残る大きさ。 */
 let front = 10;
+const MIN_PANEL_WIDTH = 280;
+const MIN_PANEL_HEIGHT = 160;
+/** ドラッグで際限なく大きくならないようにする上限 */
+const MAX_PANEL_WIDTH = 2000;
+const MAX_PANEL_HEIGHT = 1600;
+
 /**
  * ページ（最大化したパネル）を出している間の重なりの底上げ。左上の札（z-index 1000000）と
  * 左の欄より上にページを重ね、ページの前に出したウィンドウは、さらにその上に置く。
@@ -47,11 +53,6 @@ function applyLayer(el: HTMLElement) {
   const base = Number(el.dataset.front) || 0;
   el.style.zIndex = String(base + (el.dataset.overPage !== undefined ? PAGE_LAYER : 0));
 }
-const MIN_PANEL_WIDTH = 280;
-const MIN_PANEL_HEIGHT = 160;
-/** ドラッグで際限なく大きくならないようにする上限 */
-const MAX_PANEL_WIDTH = 2000;
-const MAX_PANEL_HEIGHT = 1600;
 
 export interface PanelSpec {
   id: string;
