@@ -20,6 +20,25 @@
   transform-origin: 0 0;
 }
 
+/* 最大化（ページ）。左のメニュー・上の札・右の欄を避けた作業領域いっぱいに広げる */
+.host[data-maximized] {
+  position: fixed;
+  left: var(--app-content-left);
+  top: var(--app-panel-top);
+  right: var(--app-content-right);
+  bottom: 16px;
+  width: auto;
+}
+
+.host[data-maximized] .window {
+  flex: 1 1 auto;
+  height: 100%;
+}
+
+.host[data-maximized] .titlebar {
+  cursor: default;
+}
+
 .window {
   display: flex;
   flex-direction: column;
@@ -247,4 +266,9 @@
   min-width: 40px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+/* 最大化している間は、大きさを変える取っ手を出さない */
+.resize[hidden] {
+  display: none;
 }

@@ -14,10 +14,13 @@ import { SessionsPage } from "./SessionsPage";
 import { StatusPanel } from "./StatusPanel";
 import { useSessionLifecycle } from "./sessionActions";
 import { useSocialConnection } from "./socialStore";
-import { isMenuPage, TOOL_WINDOWS, type ToolWindow, useMainMenu } from "./store";
+import { isMenuPage, isPageWindow, TOOL_WINDOWS, type ToolWindow, useMainMenu } from "./store";
 import { WorldsPage } from "./WorldsPage";
 
-/** 独立したウィンドウを同じ層で扱い、前後関係・位置・入力中の内容を保つ。 */
+/**
+ * 独立したウィンドウを同じ層で扱い、前後関係・位置・入力中の内容を保つ。
+ * メニューの項目のウィンドウは、最大化してページにもできる（一度に 1 つだけ）。
+ */
 export function MainMenuHost() {
   useSessionLifecycle();
   useCatalogConnection();
@@ -73,6 +76,14 @@ export function MainMenuHost() {
               ? 720
               : 620,
     },
+    maximized: windows[id].maximized,
+    onToggleMaximize: isPageWindow(id)
+      ? () => {
+          const menu = useMainMenu.getState();
+          if (menu.windows[id].maximized) menu.restore(id);
+          else menu.maximize(id);
+        }
+      : undefined,
     recallKey: windows[id].recall,
     focusKey: windows[id].focus,
     onActivate: () => useMainMenu.getState().activate(id),

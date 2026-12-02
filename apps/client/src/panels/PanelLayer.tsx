@@ -55,6 +55,13 @@ export interface PanelSpec {
   onActivate?: () => void;
   /** 付属パネル。本体の右にくっつき、本体と一緒に動く（2D でも 3D でも）。閉じずに折りたたむ */
   drawer?: PanelDrawerSpec;
+  /**
+   * 最大化している（ページ）。画面に固定し、メニューと欄を避けた作業領域いっぱいに広げる。
+   * キャンバスの拡大・縮小は効かせない。元の位置と大きさは覚えておき、戻すとそこに戻る。
+   */
+  maximized?: boolean;
+  /** 渡すと、タイトルバーに最大化・元の大きさに戻すボタンを出す */
+  onToggleMaximize?: () => void;
 }
 
 /**
@@ -240,6 +247,21 @@ export function PanelLayer({
       el.style.height = st.height == null ? "" : `${st.height}px`;
       const concealed = hidden || p.hidden;
       el.style.display = concealed ? "none" : "";
+      if (p.maximized) {
+        // 置き場所と大きさは CSS（data-maximized）で決める
+        engine?.panels.remove(p.id);
+        if (el.parentElement !== overlay) overlay.appendChild(el);
+        el.style.left = "";
+        el.style.top = "";
+        el.style.width = "";
+        el.style.height = "";
+        el.style.transform = "";
+        el.dataset.mode = "2d";
+        el.dataset.maximized = "";
+        flat.current.delete(p.id);
+        continue;
+      }
+      delete el.dataset.maximized;
       if (concealed || !engine || st.pinned || !st.transform) {
         engine?.panels.remove(p.id);
         if (el.parentElement !== overlay) overlay.appendChild(el);
@@ -258,6 +280,20 @@ export function PanelLayer({
       }
     }
   });
+
+  // 空間に置いたパネルを最大化したら、画面に戻す（元の大きさに戻しても空間には戻さない）
+  useLayoutEffect(() => {
+    const lifted = panels.filter((p) => p.maximized && states[p.id] && !states[p.id]?.pinned);
+    if (!lifted.length) return;
+    setStates((prev) => {
+      const next = { ...prev };
+      for (const p of lifted) {
+        const st = prev[p.id];
+        if (st) next[p.id] = { ...st, pinned: true };
+      }
+      return next;
+    });
+  }, [panels, states]);
 
   // キャンバスを動かす・拡大縮小する操作。見え方が変わったら、2D のパネルの変形だけを直す
   useLayoutEffect(() => {
@@ -416,7 +452,9 @@ export function PanelLayer({
     });
   }, [engine, resizeTo]);
 
-  const placed = engine ? panels.filter((p) => !p.hidden && !stateOf(p).pinned) : [];
+  const placed = engine
+    ? panels.filter((p) => !p.hidden && !p.maximized && !stateOf(p).pinned)
+    : [];
 
   return (
     <div ref={overlayRef} className={styles.overlay}>
@@ -446,12 +484,16 @@ export function PanelLayer({
             <PanelWindow
               title={p.title}
               containKeys={p.containKeys}
-              pinned={!engine || st.pinned}
-              fixedHeight={st.height != null}
-              maxHeight={st.pinned ? `${Math.round(st.maxHeight)}px` : "620px"}
+              pinned={!engine || st.pinned || !!p.maximized}
+              maximized={!!p.maximized}
+              fixedHeight={st.height != null || !!p.maximized}
+              maxHeight={
+                p.maximized ? "none" : st.pinned ? `${Math.round(st.maxHeight)}px` : "620px"
+              }
               actions={p.actions}
               onClose={p.onClose}
-              onTogglePin={engine ? () => togglePin(p) : undefined}
+              onToggleMaximize={p.onToggleMaximize}
+              onTogglePin={engine && !p.maximized ? () => togglePin(p) : undefined}
               onDrag={(dx, dy) => moveBy(p, dx, dy)}
               onResize={(width, height) => resizeTo(p, width, height)}
             >
@@ -576,8 +618,11 @@ function PanelWindow(props: {
   /** 高さを指定済み（中身では変えない） */
   fixedHeight: boolean;
   maxHeight: string;
+  /** 最大化している間は、動かす・大きさを変える操作を出さない */
+  maximized: boolean;
   actions?: ReactNode;
   onClose?: () => void;
+  onToggleMaximize?: () => void;
   onTogglePin?: () => void;
   onDrag: (dx: number, dy: number) => void;
   onResize: (width: number, height: number) => void;
@@ -607,7 +652,12 @@ function PanelWindow(props: {
       <header
         className={styles.titlebar}
         onPointerDown={(e) => {
-          if (e.button !== 0 || !props.pinned || (e.target as HTMLElement).closest("button"))
+          if (
+            e.button !== 0 ||
+            !props.pinned ||
+            props.maximized ||
+            (e.target as HTMLElement).closest("button")
+          )
             return;
           drag.current = { x: e.clientX, y: e.clientY };
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -651,6 +701,38 @@ function PanelWindow(props: {
             </svg>
           </button>
         )}
+        {props.onToggleMaximize && (
+          <button
+            type="button"
+            className={styles.pin}
+            aria-label={props.maximized ? "元の大きさに戻す" : "最大化"}
+            title={props.maximized ? "元の大きさに戻す" : "最大化"}
+            onClick={props.onToggleMaximize}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              {props.maximized ? (
+                <path
+                  d="M4 9.5A1.5 1.5 0 0 1 5.5 8h9A1.5 1.5 0 0 1 16 9.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 4 18.5zM8 8V5.5A1.5 1.5 0 0 1 9.5 4h9A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinejoin="round"
+                />
+              ) : (
+                <rect
+                  x="4"
+                  y="4"
+                  width="16"
+                  height="16"
+                  rx="1.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                />
+              )}
+            </svg>
+          </button>
+        )}
         {props.onClose && (
           <button
             type="button"
@@ -668,6 +750,7 @@ function PanelWindow(props: {
       <div className={styles.body}>{props.children}</div>
       <button
         type="button"
+        hidden={props.maximized}
         className={styles.resize}
         data-panel-resize=""
         aria-label="大きさを変える"

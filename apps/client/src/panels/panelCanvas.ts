@@ -58,9 +58,14 @@ export function hostTransform(v: CanvasView, cx: number, cy: number): string {
   return `translate(${v.x + cx * (s - 1)}px, ${v.y + cy * (s - 1)}px) scale(${s})`;
 }
 
-/** 見えている 2D のパネルがあるか。無いときは、ホイールやクリックをブラウザに任せる */
+/**
+ * 見えている 2D のパネルがあるか。無いときは、ホイールやクリックをブラウザに任せる。
+ * 最大化したパネル（ページ）はキャンバスに乗っていないので数えない。
+ */
 function hasVisibleFlatPanel(): boolean {
-  for (const el of document.querySelectorAll<HTMLElement>('[data-panel-id][data-mode="2d"]')) {
+  for (const el of document.querySelectorAll<HTMLElement>(
+    '[data-panel-id][data-mode="2d"]:not([data-maximized])',
+  )) {
     if (el.style.display !== "none" && el.isConnected) return true;
   }
   return false;

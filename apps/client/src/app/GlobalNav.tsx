@@ -40,12 +40,17 @@ const ENTRIES: Entry[] = [
 
 /**
  * アプリ全体の入口。名前つきで開いた形と、アイコンだけの列にたたんだ形を切り替える。
- * 参加前は開き、セッション内ではたたむ。3D 空間を操作している間は、いつもアイコンだけにする。
+ * 参加前は開き、セッション内ではたたむ。項目からページを開くと広げ、ページを元の大きさに戻すとたたむ。
+ * 3D 空間を操作している間は、いつもアイコンだけにする。
  */
 export function GlobalNav({ inSession }: { inSession: boolean }) {
-  const [expanded, setExpanded] = useState(
-    () => !inSession && (typeof window === "undefined" || window.innerWidth > 1000),
-  );
+  // ページを開くと広げ、元の大きさに戻すとたたむので、形はメニューのストアが持つ
+  const chosen = useMainMenu((s) => s.navExpanded);
+  const [wide] = useState(() => typeof window === "undefined" || window.innerWidth > 1000);
+  const expanded = chosen ?? (!inSession && wide);
+  // 参加する・出るとき（画面が替わって作り直されるときも）は、選んだ形を忘れて既定に戻す
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 参加の状態が変わったときに戻す
+  useEffect(() => useMainMenu.getState().setNavExpanded(null), [inSession]);
   const [locked, setLocked] = useState(() => document.pointerLockElement !== null);
   useEffect(() => {
     const update = () => setLocked(document.pointerLockElement !== null);
@@ -80,7 +85,7 @@ export function GlobalNav({ inSession }: { inSession: boolean }) {
           aria-expanded={open}
           title={open ? "たたむ" : "開く"}
           disabled={locked}
-          onClick={() => setExpanded((value) => !value)}
+          onClick={() => useMainMenu.getState().setNavExpanded(!expanded)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path d="M4 7h16M4 12h16M4 17h16" />
@@ -102,7 +107,7 @@ export function GlobalNav({ inSession }: { inSession: boolean }) {
               title={open ? undefined : entry.label}
               data-window-button={id}
               aria-pressed={id ? windows[id].open : undefined}
-              onClick={id ? () => useMainMenu.getState().showWindow(id) : undefined}
+              onClick={id ? () => useMainMenu.getState().openPage(id) : undefined}
             >
               <MenuIcon page={entry.icon} />
               <span className={styles.label}>{entry.label}</span>
