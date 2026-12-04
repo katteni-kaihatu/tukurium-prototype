@@ -1117,28 +1117,6 @@ export function openWorldPage(workId: string) {
   menu.selectPage("worlds");
 }
 
-export function ItemDetailsPlaceholder({ className = styles.detail }: { className?: string }) {
-  return (
-    <aside className={className} aria-label="アイテムの詳細">
-      <div className={styles.detailPlaceholder}>
-        <svg
-          viewBox="0 0 24 24"
-          width="42"
-          height="42"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.2"
-          aria-hidden="true"
-        >
-          <path d="m3 7 9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10" />
-        </svg>
-        <h2>アイテムを選択</h2>
-        <p>一覧から選ぶと、詳細がここに表示されます。</p>
-      </div>
-    </aside>
-  );
-}
-
 export function CatalogNotice() {
   const { message, actionError, retry, owned, busy, ownedError } = useCatalog();
   const status = useApp((s) => s.status);

@@ -181,9 +181,6 @@
   gap: 20px;
   align-items: start;
 }
-.body[data-detail="true"] {
-  grid-template-columns: minmax(0, 1fr) 260px;
-}
 .results {
   min-width: 0;
 }
@@ -202,10 +199,6 @@
   border-radius: 11px;
   background: var(--c-paper);
   overflow: hidden;
-}
-.card[data-selected="true"] {
-  border-color: var(--c-brand);
-  box-shadow: 0 0 0 1px var(--c-brand);
 }
 .cardOpen {
   display: flex;
@@ -382,19 +375,6 @@
   position: sticky;
   top: 0;
 }
-.detailHeading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 7px 10px 7px 14px;
-  font-size: 11px;
-  color: var(--c-ink-3);
-}
-.detailHeading .iconButton {
-  width: 28px;
-  height: 28px;
-  border: 0;
-}
 .detail > .visual {
   height: 132px;
 }
@@ -464,9 +444,6 @@
   white-space: nowrap;
 }
 @container (max-width: 720px) {
-  .body[data-detail="true"] {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .detail {
     grid-row: 1;
     position: static;

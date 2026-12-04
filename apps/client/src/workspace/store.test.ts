@@ -351,7 +351,7 @@ describe("ワークスペースを閉じる", () => {
     expect(useWorkspace.getState().workspaceId).toBe("w_test");
   });
 
-  it("閉じられたら自分も出て、理由が残る", () => {
+  it("閉じられたら自分も出て、知らせは出さない", () => {
     const project = useWorkspace.getState().project;
     receive({
       t: "ws.ended",
@@ -359,7 +359,7 @@ describe("ワークスペースを閉じる", () => {
       reason: "れにうむ がワークスペースを閉じました",
     });
     expect(useWorkspace.getState().workspaceId).toBeNull();
-    expect(useWorkspace.getState().error).toMatch(/閉じました/);
+    expect(useWorkspace.getState().error).toBeNull();
     expect(fake.send).toHaveBeenCalledWith({ t: "ws.close", workspaceId: "w_test" });
     project?.doc.destroy();
   });
