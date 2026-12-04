@@ -2,13 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../app/store";
 import { Thumbnail } from "../app/Thumbnail";
 import { api, type OwnedItem, type Work } from "../net/api";
-import {
-  CatalogNotice,
-  ItemAction,
-  ItemDetailsPlaceholder,
-  priceLabel,
-  useItemAction,
-} from "./CatalogPage";
+import { CatalogNotice, ItemAction, priceLabel, useItemAction } from "./CatalogPage";
 import { refreshOwned, removeOwned, updateOwned, useCatalog } from "./catalogStore";
 import { newerRelease, shelfItems, useItemShelf } from "./itemShelf";
 import common from "./MainMenu.module.css";
@@ -58,9 +52,26 @@ function OwnedItems({ onMine }: { onMine(): void }) {
     shelf.clearFilters();
     menu.setQuery("items", "");
   };
+  // 選んだアイテムは、一覧の代わりに詳細のページで出す
+  if (selected)
+    return (
+      <div className={styles.shelf}>
+        <button
+          type="button"
+          className={common.backLink}
+          onClick={() => menu.select("items", undefined)}
+        >
+          ← 所持アイテムへ戻る
+        </button>
+        <CatalogNotice />
+        <div className={common.detailPage}>
+          <ItemDetails key={selected.workId} item={selected} held={ownedIds.has(selected.workId)} />
+        </div>
+      </div>
+    );
   return (
     <div className={styles.shelf}>
-      <div className={styles.body} data-detail="true">
+      <div className={styles.body}>
         <div className={styles.results}>
           <div className={styles.tools}>
             <label className={styles.search}>
@@ -225,16 +236,11 @@ function OwnedItems({ onMine }: { onMine(): void }) {
             )}
           <div className={styles.items}>
             {entries.map((item) => (
-              <article
-                key={item.workId}
-                className={styles.card}
-                data-selected={selected?.workId === item.workId}
-              >
+              <article key={item.workId} className={styles.card}>
                 <button
                   type="button"
                   className={styles.cardOpen}
                   aria-label={`${item.work?.name ?? "利用できないアイテム"} の詳細`}
-                  aria-pressed={selected?.workId === item.workId}
                   onClick={() => menu.select("items", item.workId)}
                 >
                   <ItemThumbnail work={item.work} />
@@ -263,16 +269,6 @@ function OwnedItems({ onMine }: { onMine(): void }) {
             ))}
           </div>
         </div>
-        {selected ? (
-          <ItemDetails
-            key={selected.workId}
-            item={selected}
-            held={ownedIds.has(selected.workId)}
-            onClose={() => menu.select("items", undefined)}
-          />
-        ) : (
-          <ItemDetailsPlaceholder className={styles.detail} />
-        )}
       </div>
     </div>
   );
@@ -332,6 +328,45 @@ function MyItems({ onBack }: { onBack(): void }) {
     `${w.name} ${w.repoName ?? ""} ${(w.tags ?? []).join(" ")}`.toLocaleLowerCase().includes(words),
   );
   const selected = works.find((w) => w.id === selectedId);
+  // 選んだアイテムは、一覧の代わりに詳細のページで出す
+  if (selected)
+    return (
+      <div className={styles.shelf}>
+        <button type="button" className={common.backLink} onClick={() => setSelectedId(null)}>
+          ← 自分のアイテムへ戻る
+        </button>
+        <CatalogNotice />
+        <div className={common.detailPage}>
+          <aside className={styles.detail} aria-label="アイテムの詳細">
+            <ItemThumbnail work={selected} />
+            <div className={styles.detailCopy}>
+              <span className={styles.typeBadge}>3Dアイテム</span>
+              {!selected.market && (
+                <span className={styles.privateBadge}>非公開（マーケットに出していません）</span>
+              )}
+              <h2>{selected.name}</h2>
+              <p className={common.muted}>プロジェクト: {selected.repoName ?? "?"}</p>
+              <dl className={styles.metadata}>
+                <dt>取り出す版</dt>
+                <dd>v{selected.latest?.version ?? "?"}（最新）</dd>
+                <dt>最終更新日</dt>
+                <dd>{selected.latest ? dateLabel(selected.latest.createdAt) : "なし"}</dd>
+                <dt>マーケット</dt>
+                <dd>
+                  {selected.market
+                    ? `${priceLabel(selected.market.price)}・v${selected.market.release?.version ?? "?"} を公開中`
+                    : "出していません"}
+                </dd>
+              </dl>
+              <div className={styles.detailAction}>
+                <ItemAction work={selected} item={ownCopy(selected)} />
+              </div>
+              {selected.market && <MarketLink workId={selected.id} />}
+            </div>
+          </aside>
+        </div>
+      </div>
+    );
   return (
     <div className={styles.shelf}>
       <button type="button" className={common.backLink} onClick={onBack}>
@@ -347,7 +382,7 @@ function MyItems({ onBack }: { onBack(): void }) {
           </p>
         </div>
       </div>
-      <div className={styles.body} data-detail="true">
+      <div className={styles.body}>
         <div className={styles.results}>
           <div className={styles.tools}>
             <label className={styles.search}>
@@ -402,16 +437,11 @@ function MyItems({ onBack }: { onBack(): void }) {
           )}
           <div className={styles.items}>
             {entries.map((work) => (
-              <article
-                key={work.id}
-                className={styles.card}
-                data-selected={selected?.id === work.id}
-              >
+              <article key={work.id} className={styles.card}>
                 <button
                   type="button"
                   className={styles.cardOpen}
                   aria-label={`${work.name} の詳細`}
-                  aria-pressed={selected?.id === work.id}
                   onClick={() => setSelectedId(work.id)}
                 >
                   <ItemThumbnail work={work} />
@@ -425,48 +455,6 @@ function MyItems({ onBack }: { onBack(): void }) {
             ))}
           </div>
         </div>
-        {selected ? (
-          <aside className={styles.detail} aria-label="アイテムの詳細">
-            <div className={styles.detailHeading}>
-              <span>アイテムの詳細</span>
-              <button
-                type="button"
-                className={styles.iconButton}
-                aria-label="アイテムの詳細を閉じる"
-                onClick={() => setSelectedId(null)}
-              >
-                <Glyph kind="close" />
-              </button>
-            </div>
-            <ItemThumbnail work={selected} />
-            <div className={styles.detailCopy}>
-              <span className={styles.typeBadge}>3Dアイテム</span>
-              {!selected.market && (
-                <span className={styles.privateBadge}>非公開（マーケットに出していません）</span>
-              )}
-              <h2>{selected.name}</h2>
-              <p className={common.muted}>プロジェクト: {selected.repoName ?? "?"}</p>
-              <dl className={styles.metadata}>
-                <dt>取り出す版</dt>
-                <dd>v{selected.latest?.version ?? "?"}（最新）</dd>
-                <dt>最終更新日</dt>
-                <dd>{selected.latest ? dateLabel(selected.latest.createdAt) : "なし"}</dd>
-                <dt>マーケット</dt>
-                <dd>
-                  {selected.market
-                    ? `${priceLabel(selected.market.price)}・v${selected.market.release?.version ?? "?"} を公開中`
-                    : "出していません"}
-                </dd>
-              </dl>
-              <div className={styles.detailAction}>
-                <ItemAction work={selected} item={ownCopy(selected)} />
-              </div>
-              {selected.market && <MarketLink workId={selected.id} />}
-            </div>
-          </aside>
-        ) : (
-          <ItemDetailsPlaceholder className={styles.detail} />
-        )}
       </div>
     </div>
   );
@@ -494,12 +482,10 @@ function ownCopy(work: Work): OwnedItem {
 function ItemDetails({
   item,
   held,
-  onClose,
 }: {
   item: OwnedItem;
   /** 所持アイテムに入っているか（自分の作品は、入手していなくても並ぶ） */
   held: boolean;
-  onClose(): void;
 }) {
   const name = item.work?.name ?? "利用できないアイテム";
   const busy = useCatalog((s) => s.busy);
@@ -515,17 +501,6 @@ function ItemDetails({
   };
   return (
     <aside className={styles.detail} aria-label="アイテムの詳細">
-      <div className={styles.detailHeading}>
-        <span>アイテムの詳細</span>
-        <button
-          type="button"
-          className={styles.iconButton}
-          aria-label="アイテムの詳細を閉じる"
-          onClick={onClose}
-        >
-          <Glyph kind="close" />
-        </button>
-      </div>
       <ItemThumbnail work={item.work} />
       <div className={styles.detailCopy}>
         <span className={styles.typeBadge}>3Dアイテム</span>

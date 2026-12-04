@@ -183,6 +183,10 @@
   gap: 20px;
   align-items: start;
 }
+/* 選んだものの詳細を、一覧の代わりに出すページ */
+.detailPage {
+  max-width: 560px;
+}
 .list {
   display: grid;
   gap: 10px;
@@ -893,37 +897,6 @@
   padding: 2px 6px;
   font-size: 20px;
   line-height: 1;
-}
-.detailPlaceholder {
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  min-height: 260px;
-  padding: 24px 18px;
-  gap: 12px;
-  text-align: center;
-  color: var(--c-ink-3);
-}
-.detailPlaceholder h2 {
-  margin: 0;
-  font-size: 15px;
-  color: var(--c-ink-2);
-}
-.detailPlaceholder p {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.8;
-}
-@container (max-width: 720px) {
-  .detailPlaceholder {
-    min-height: 140px;
-    padding: 14px;
-    gap: 7px;
-  }
-  .detailPlaceholder svg {
-    width: 28px;
-    height: 28px;
-  }
 }
 .headerActions {
   display: flex;

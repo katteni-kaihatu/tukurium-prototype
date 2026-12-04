@@ -73,7 +73,9 @@ export function WorldsPage() {
   const list = worlds.filter((w) =>
     `${w.name} ${w.ownerName ?? ""} ${w.repoName ?? ""}`.toLocaleLowerCase().includes(query),
   );
-  const chosen = list.find((w) => w.id === selected.worlds) ?? list[0];
+  // 選んだワールドは、詳細のページで出す（検索で一覧から外れても、詳細は残す）
+  const chosen = worlds.find((w) => w.id === selected.worlds);
+  const backToList = () => useMainMenu.getState().select("worlds", undefined);
   // マーケットから選ばれたワールドが自分のワールドに無ければ、マーケットの一覧へ戻す
   useEffect(() => {
     if (
@@ -101,6 +103,50 @@ export function WorldsPage() {
     client.send({ t: "session.openWorld", releaseId });
   };
 
+  if (chosen)
+    return (
+      <>
+        <button type="button" className={styles.backLink} onClick={backToList}>
+          ← ワールドの一覧へ戻る
+        </button>
+        {session?.worldChange && (
+          <p className={styles.notice} role="status">
+            {`${session.worldChange.byName} が、ワールドを「${session.worldChange.worldName}」に変えるところです。`}
+          </p>
+        )}
+        {shownError && (
+          <p role="alert" className={styles.error}>
+            {shownError}
+          </p>
+        )}
+        <div className={styles.detailPage}>
+          <WorldDetail
+            work={chosen}
+            release={releaseOf(chosen)}
+            mine={view === "mine"}
+            inSession={!!session}
+            opened={
+              releaseOf(chosen)?.id !== undefined && open?.releaseId === releaseOf(chosen)?.id
+            }
+            changing={session?.worldChange?.releaseId === releaseOf(chosen)?.id}
+            canUse={chosen.perms.use || chosen.owner === me?.id}
+            locked={!chosen.unlocked}
+            offline={status !== "online"}
+            pending={pendingSession}
+            onChange={() => {
+              const releaseId = releaseOf(chosen)?.id;
+              if (releaseId) changeWorld(releaseId);
+            }}
+            onCreate={() => {
+              const releaseId = releaseOf(chosen)?.id;
+              if (releaseId) setCreating({ releaseId, name: chosen.name });
+            }}
+          />
+        </div>
+        {creating && <CreateSessionDialog world={creating} onClose={() => setCreating(null)} />}
+      </>
+    );
+
   return (
     <>
       {view === "mine" && (
@@ -122,15 +168,13 @@ export function WorldsPage() {
           </div>
         </div>
       )}
-      {session && (
+      {session?.worldChange && (
         <p className={styles.notice} role="status">
-          {session.worldChange
-            ? `${session.worldChange.byName} が、ワールドを「${session.worldChange.worldName}」に変えるところです。`
-            : `いまのワールド：${open?.outputName ?? "まだ開いていません"}`}
+          {`${session.worldChange.byName} が、ワールドを「${session.worldChange.worldName}」に変えるところです。`}
         </p>
       )}
       <div
-        className={`${styles.toolbar} ${view === "market" && !session ? styles.toolbarTop : styles.toolbarWrap}`}
+        className={`${styles.toolbar} ${view === "market" && !session?.worldChange ? styles.toolbarTop : styles.toolbarWrap}`}
       >
         <input
           aria-label="ワールドを検索"
@@ -177,7 +221,7 @@ export function WorldsPage() {
       {!ready ? (
         <p role="status">ワールドを読み込んでいます…</p>
       ) : (
-        <div className={styles.split}>
+        <div>
           <div className={styles.list}>
             {list.length === 0 && (
               <p className={styles.empty}>
@@ -199,7 +243,6 @@ export function WorldsPage() {
                     type="button"
                     key={w.id}
                     className={m.card}
-                    aria-pressed={chosen?.id === w.id}
                     aria-label={w.name}
                     onClick={() => useMainMenu.getState().select("worlds", w.id)}
                   >
@@ -241,31 +284,6 @@ export function WorldsPage() {
               })}
             </div>
           </div>
-          {chosen && (
-            <WorldDetail
-              work={chosen}
-              release={releaseOf(chosen)}
-              mine={view === "mine"}
-              inSession={!!session}
-              opened={
-                releaseOf(chosen)?.id !== undefined && open?.releaseId === releaseOf(chosen)?.id
-              }
-              changing={session?.worldChange?.releaseId === releaseOf(chosen)?.id}
-              canUse={chosen.perms.use || chosen.owner === me?.id}
-              locked={!chosen.unlocked}
-              offline={status !== "online"}
-              pending={pendingSession}
-              onChange={() => {
-                const releaseId = releaseOf(chosen)?.id;
-                if (releaseId) changeWorld(releaseId);
-              }}
-              onCreate={() => {
-                const releaseId = releaseOf(chosen)?.id;
-                if (releaseId) setCreating({ releaseId, name: chosen.name });
-              }}
-            />
-          )}
-          {creating && <CreateSessionDialog world={creating} onClose={() => setCreating(null)} />}
         </div>
       )}
     </>

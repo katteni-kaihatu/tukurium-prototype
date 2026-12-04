@@ -686,13 +686,13 @@ client().on((msg) => {
       return;
     case "ws.denied":
       if (msg.workspaceId !== s.workspaceId) return;
+      // 閉じたことの知らせは出さない（一覧からなくなるだけで分かるため）
       s.leave();
-      set({ error: msg.reason });
       return;
     case "ws.ended":
       if (msg.workspaceId !== s.workspaceId) return;
+      // 閉じたことの知らせは出さない（一覧からなくなるだけで分かるため）
       s.leave();
-      set({ error: msg.reason });
       return;
     case "ws.role":
       if (msg.workspaceId !== s.workspaceId) return;
