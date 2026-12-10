@@ -1521,7 +1521,13 @@ function EntityProperties({ id }: { id: EntityId }) {
                       type="button"
                       className={ui.btn}
                       disabled={!editing || libraryInstance}
-                      title={libraryInstance ? "ライブラリのプレハブには適用できません" : undefined}
+                      title={
+                        libraryInstance
+                          ? "ライブラリのプレハブには適用できません"
+                          : variantTop
+                            ? "このバリアントで変えた所を、元のプレハブに書き戻す"
+                            : undefined
+                      }
                       aria-haspopup="dialog"
                       aria-expanded={instanceAsk?.id === id && instanceAsk.action === "apply"}
                       onClick={(event) => {
@@ -1531,7 +1537,7 @@ function EntityProperties({ id }: { id: EntityId }) {
                         setInstanceAsk({ id, action: "apply", anchor: event.currentTarget });
                       }}
                     >
-                      プレハブに適用
+                      {variantTop ? "元のプレハブに適用" : "プレハブに適用"}
                     </button>
                     {!variantTop && (
                       <button
@@ -1564,7 +1570,7 @@ function EntityProperties({ id }: { id: EntityId }) {
                         setInstanceAsk({ id, action: "unpack", anchor: event.currentTarget });
                       }}
                     >
-                      ふつうの Entity に戻す
+                      {variantTop ? "元とのつながりを切る" : "ふつうの Entity に戻す"}
                     </button>
                   </>
                 )}

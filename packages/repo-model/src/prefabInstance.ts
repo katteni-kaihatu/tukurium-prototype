@@ -7,6 +7,7 @@ import {
   mapRefs,
   schemaOfField,
   stringifyValue,
+  visitRefs,
 } from "@tukurium/eks";
 import { BUILTIN, BUILTIN_KOKOSTATES } from "./builtins";
 import { isPackageResourceId } from "./packageDependency";
@@ -16,8 +17,11 @@ import {
   type PrefabOwner,
   prefabProblems,
   prefabTopStates,
+  prefabUsers,
   splitPrefabOverride,
 } from "./prefab";
+import { paramEntityId, paramEntityPath } from "./prefabParams";
+import { prefabChain, prefabFitsType, prefabTypeInfo } from "./prefabTypes";
 import { normalizeName, validateName } from "./resourcePath";
 import {
   type EntityBase,
@@ -57,6 +61,13 @@ export interface PrefabInstancePlan {
   ids: Record<string, string>;
   /** 「バリアントとして保存」で作るバリアント（ADR 0085）。ふつうの適用・戻すでは、ない */
   variant?: { id: string; root: string; name: string; base: string; baseName: string };
+  /** 適用・書き戻しが届く所（適用するインスタンス自身と、書き戻す元のバリアントは数えない） */
+  reach?: { instances: number; variants: string[] };
+  /**
+   * バリアントのいちばん上で、元とのつながりを切るとき：切る元（base）。still は、切ったあとも当てはまる、元の元の名前。
+   * fields は、プレハブ型のフィールドのうち、書いた型に当てはまらなくなる所の数
+   */
+  cut?: { base: string; baseName: string; still?: string; fields: number };
   before: ProjectSnapshot;
   after: ProjectSnapshot;
 }
@@ -116,12 +127,9 @@ function mappingsForOwner(snap: ProjectSnapshot, owner: PrefabOwner, local: Map<
     const root = snap.prefabs?.find((p) => p.id === prefabId)?.root;
     const nextStack = new Set([...stack, prefabId]);
     for (const instance of instances) {
+      // バリアントのいちばん上（プレハブのいちばん上のインスタンス）にも届ける。その上書きのキーと、
+      // バリアントを使う所の道を、同じように付け替える（ADR 0085）
       if (instance.instanceOf?.prefab !== prefabId) continue;
-      if (
-        "prefab" in instance &&
-        snap.prefabs?.find((p) => p.id === instance.prefab)?.root === instance.id
-      )
-        continue;
       const at = (id: string) =>
         root && (id === root || id.startsWith(`${root}/`))
           ? instance.id + id.slice(root.length)
@@ -244,19 +252,9 @@ function prepare(
     "output" in source
       ? { kind: "output", id: source.output }
       : { kind: "prefab", id: source.prefab };
-  // バリアント（ADR 0085）が関わる適用・戻すは、まだ作っていない。今の処理のまま動かすと、元から来た中身や
-  // 上書きのキーが合わなくなるので、断る（ロードマップの「プレハブの一部を上書きしてバリアントを作る」の V3・V4 で外す）
+  // バリアント（ADR 0085）のいちばん上：適用は元への書き戻し、戻すは元とのつながりを切ること
   const variantTop =
     owner.kind === "prefab" && snap.prefabs?.find((p) => p.id === owner.id)?.root === id;
-  const ofVariant = definition.some((e) => e.id === prefab.root && e.instanceOf);
-  if (variantTop)
-    throw new Error(
-      apply
-        ? "バリアントから元のプレハブへの適用は、まだできません"
-        : "バリアントと元のプレハブのつながりを切ることは、まだできません",
-    );
-  if (ofVariant && !apply)
-    throw new Error("バリアントのインスタンスを「ふつうの Entity に戻す」ことは、まだできません");
   if (owner.kind === "output" && snap.outputs.find((o) => o.id === owner.id)?.kind === "library")
     throw new Error("ライブラリの中の Entity は変えられません");
   const view =
@@ -332,6 +330,7 @@ function prepare(
     after,
     fresh,
     plan,
+    variantTop,
     refs: refMapper(snap, options),
   };
 }
@@ -381,6 +380,23 @@ function finishRefs(
       [],
       p.keep.map((k) => ({ ...k, entity: map(k.entity) })),
     );
+  // パラメータの指す Entity（ルートからの ID）。持ち主のプレハブと、そのバリアントのものを付け替える
+  const ownerPrefab =
+    plan.owner.kind === "prefab"
+      ? plan.before.prefabs?.find((p) => p.id === plan.owner.id)
+      : undefined;
+  if (ownerPrefab)
+    for (const p of plan.after.prefabs ?? []) {
+      if (!p.params || isPackageResourceId(p.id)) continue;
+      if (!prefabChain(plan.before, p.id).includes(ownerPrefab.id)) continue;
+      for (const [pid, param] of Object.entries(p.params)) {
+        const to = paramEntityPath(
+          ownerPrefab,
+          map(paramEntityId(ownerPrefab, param.entity, plan.before)),
+        );
+        if (to !== param.entity) p.params[pid] = { ...param, entity: to };
+      }
+    }
   for (const system of plan.before.systems) {
     const changed = plan.moved.filter((m) => system.code.includes(m.from));
     if (changed.length)
@@ -396,8 +412,20 @@ export function planApplyPrefabInstance(
   options: PrefabInstanceOptions = {},
 ): PrefabInstanceResult {
   try {
-    const { source, prefab, definition, owner, view, inside, added, after, fresh, plan, refs } =
-      prepare(snap, id, options, true);
+    const {
+      source,
+      prefab,
+      definition,
+      owner,
+      view,
+      inside,
+      added,
+      after,
+      fresh,
+      plan,
+      refs,
+      variantTop,
+    } = prepare(snap, id, options, true);
     const mappings = new Map<string, string>([[id, prefab.root]]);
     // 適用先がバリアント（ADR 0085）のとき、元から来た Entity は、バリアントを開いたときと同じく
     // 「いちばん上の ID / ルートからの ID」で指す（バリアントが自分で持つ Entity は、そのままの ID）
@@ -513,6 +541,20 @@ export function planApplyPrefabInstance(
     const baseOnly = toVariant
       ? prefabTopStates(snap, root.instanceOf?.prefab ?? "")
       : ({} as States);
+    if (variantTop) {
+      // バリアントのいちばん上の Transform は、バリアントで変えた所なので、元のいちばん上へ書き戻す
+      const moved = source.states[BUILTIN.Transform] ?? {};
+      if (Object.keys(moved).length > 0)
+        root.states[BUILTIN.Transform] = { ...root.states[BUILTIN.Transform], ...copy(moved) };
+      const def = kokoDefs.find((k) => k.id === BUILTIN.Transform);
+      for (const [field, value] of Object.entries(moved))
+        plan.changes.push({
+          entity: id,
+          name: source.name,
+          kind: `${BUILTIN.Transform}:${field}`,
+          detail: `${def?.name ?? "Transform"}.${def?.fields.find((f) => f.id === field)?.name ?? field}: ${stringifyValue(value)}`,
+        });
+    }
     const additions = copy(source.states);
     delete additions[BUILTIN.Transform];
     if (toVariant) {
@@ -570,8 +612,18 @@ export function planApplyPrefabInstance(
     );
     const dest = after.prefabs?.find((p) => p.id === prefab.id);
     if (!dest) throw new Error("プレハブがありません");
-    dest.systems = mergeSystems(dest.systems, source.instanceSystems ?? []);
-    for (const s of source.instanceSystems ?? [])
+    // バリアントの System（プレハブの詳細で足したもの）も、元の System の並びの後ろへ移す
+    const variant = variantTop ? after.prefabs?.find((p) => p.id === owner.id) : undefined;
+    const variantSystems = variant?.systems ?? [];
+    if (variant) variant.systems = [];
+    dest.systems = mergeSystems(
+      mergeSystems(dest.systems, variantSystems),
+      source.instanceSystems ?? [],
+    );
+    for (const s of [
+      ...variantSystems,
+      ...(source.instanceSystems ?? []).filter((x) => !variantSystems.some((v) => v.id === x.id)),
+    ])
       plan.changes.push({
         entity: id,
         name: source.name,
@@ -585,7 +637,10 @@ export function planApplyPrefabInstance(
     if (own) {
       const keep: KeepMark[] = [];
       for (const k of own.keep) {
-        if (!inside.has(k.entity) || (k.entity === id && k.koko === BUILTIN.Transform)) {
+        if (
+          !inside.has(k.entity) ||
+          (k.entity === id && k.koko === BUILTIN.Transform && !variantTop)
+        ) {
           keep.push(k);
           continue;
         }
@@ -600,7 +655,8 @@ export function planApplyPrefabInstance(
     const transform = source.states[BUILTIN.Transform];
     // KokoState の入れ物は残す。別の人が同じ入れ物の別フィールドへ書いた値を消さない。
     self.states = Object.fromEntries(Object.keys(source.states).map((koko) => [koko, {}]));
-    if (transform) self.states[BUILTIN.Transform] = copy(transform);
+    // 置いたインスタンスの Transform は、置き方なので残す。バリアントのいちばん上のものは、書き戻したので空にする
+    if (transform && !variantTop) self.states[BUILTIN.Transform] = copy(transform);
     if (Object.keys(stale).length > 0) self.prefabOverrides = copy(stale);
     else delete self.prefabOverrides;
     delete self.instanceSystems;
@@ -608,6 +664,8 @@ export function planApplyPrefabInstance(
       mappingsForOwner(snap, owner, new Map(plan.moved.map((m) => [m.from, m.expanded]))),
     );
     finishRefs(plan, external, refs);
+    const reach = prefabUsers(snap, prefab.id, variantTop ? { prefab: owner.id } : { entity: id });
+    plan.reach = { instances: reach.instances, variants: reach.variants.map((p) => p.name) };
     for (const target of outside)
       plan.warnings.push(
         `プレハブの外（${target}）を指す参照は残します。別のアウトプットでは参照先がない場合があります。`,
@@ -626,12 +684,8 @@ export function planUnpackPrefabInstance(
   options: PrefabInstanceOptions = {},
 ): PrefabInstanceResult {
   try {
-    const { source, prefab, definition, owner, view, after, fresh, plan, refs } = prepare(
-      snap,
-      id,
-      options,
-      false,
-    );
+    const { source, prefab, definition, owner, view, after, fresh, plan, refs, variantTop } =
+      prepare(snap, id, options, false);
     const mappings = new Map<string, string>([[prefab.root, id]]);
     for (const e of definition) if (e.id !== prefab.root) mappings.set(e.id, fresh(e.id));
     const local = idMapper(mappings);
@@ -653,26 +707,61 @@ export function planUnpackPrefabInstance(
     const root = definition.find((e) => e.id === prefab.root);
     const shown = view.entities.find((e) => e.id === id);
     if (!self || !root || !shown) throw new Error("インスタンスの中身がありません");
+    // 実体にするのは、一段だけ（ADR 0076 の 11）。プレハブのいちばん上が、元のプレハブのインスタンス（バリアント。
+    // ADR 0085）なら、元から来た中身は実体にせず、この Entity は、元のプレハブのインスタンスとして残る
+    const link = root.instanceOf;
+    const base = link ? snap.prefabs?.find((p) => p.id === link.prefab) : undefined;
+    const inherited = { states: self.states, overrides: self.prefabOverrides };
     Object.assign(self, copy(source), {
-      states: refs(shown.states, expanded),
+      states: link
+        ? mergeStates(inherited.states, refs(source.states, expanded))
+        : refs(shown.states, expanded),
       instanceSystems: mergeSystems(root.instanceSystems ?? [], source.instanceSystems ?? []),
+      // バリアントのいちばん上で切るときは、元の System を、バリアントの System に移す（下で行う）
       unpackedSystems: mergeSystems(
-        mergeSystems(prefab.systems, root.unpackedSystems ?? []),
+        mergeSystems(variantTop ? [] : prefab.systems, root.unpackedSystems ?? []),
         source.unpackedSystems ?? [],
       ),
     });
+    if (link) {
+      self.instanceOf = copy(link);
+      if (inherited.overrides) self.prefabOverrides = copy(inherited.overrides);
+      else delete self.prefabOverrides;
+    } else {
+      delete self.instanceOf;
+      delete self.prefabOverrides;
+    }
     if (!self.unpackedSystems?.length) delete self.unpackedSystems;
     if (!self.instanceSystems?.length) delete self.instanceSystems;
-    delete self.instanceOf;
-    delete self.prefabOverrides;
+    // 元のプレハブだけから来る KokoState（切る段のプレハブが、自分で足したものは含めない）
+    const baseOnly: States = link ? prefabTopStates(snap, link.prefab) : {};
     for (const [path, patch] of Object.entries(source.prefabOverrides ?? {})) {
-      if (!path) continue;
+      if (!path) {
+        // いちばん上への上書き。元のインスタンスとして残らないなら、展開した値（shown）に入っている
+        if (!link) continue;
+        const stay: States = {};
+        const own: States = {};
+        for (const [koko, values] of Object.entries(refs(copy(patch.states ?? {}), expanded)))
+          (Object.hasOwn(baseOnly, koko) ? stay : own)[koko] = values;
+        self.states = mergeStates(
+          mergeStates(self.states, refs(copy(patch.addedStates ?? {}), expanded)),
+          own,
+        );
+        if (Object.keys(stay).length > 0)
+          self.prefabOverrides = {
+            ...self.prefabOverrides,
+            "": mergePatch(self.prefabOverrides?.[""], { states: stay }),
+          };
+        continue;
+      }
       const [head, ...tail] = path.split("/");
       const target = mappings.get(head ?? "");
-      if (!target) continue;
+      // 実体にした Entity への上書きではない：元のプレハブから来た Entity への上書き。そのまま、上書きとして残す
+      const stays = target === undefined;
+      if (stays && !link) continue;
       // ふつうの Entity になる所では、効いていない上書き（プレハブ側で外した KokoState へのもの）を
       // 実体にしない。入れ子のインスタンスへの上書きは、そのインスタンスの上書きとして、そのまま移す
-      const nested = tail.length > 0 || nodes.some((n) => n.id === target && n.instanceOf);
+      const nested = stays || tail.length > 0 || nodes.some((n) => n.id === target && n.instanceOf);
       const kept = nested
         ? patch
         : splitPrefabOverride(
@@ -682,10 +771,10 @@ export function planUnpackPrefabInstance(
       if (!kept) continue;
       const mapped = copy(kept);
       if (mapped.parent !== undefined)
-        mapped.parent = mapped.parent === null ? id : expanded(mapped.parent);
+        mapped.parent = mapped.parent === null ? (stays ? null : id) : expanded(mapped.parent);
       if (mapped.states) mapped.states = refs(mapped.states, expanded);
       if (mapped.addedStates) mapped.addedStates = refs(mapped.addedStates, expanded);
-      patchAt(nodes, id, join(target, tail.join("/")), mapped);
+      patchAt(nodes, id, stays ? path : join(target, tail.join("/")), mapped);
     }
     for (const e of nodes)
       if (e.id !== id) {
@@ -710,17 +799,93 @@ export function planUnpackPrefabInstance(
         plan.keepMoved.push({ from: copy(k), to });
         own.keep = mergeKeep(own.keep, [to]);
       }
+    const variant = variantTop ? after.prefabs?.find((p) => p.id === owner.id) : undefined;
+    if (variant) {
+      // バリアントのいちばん上で切る：元の System と、一段分のパラメータを、バリアントに写して残す
+      variant.systems = mergeSystems(variant.systems, prefab.systems);
+      if (!link) {
+        // ふつうのプレハブになる。いちばん上の Entity で足した System も、プレハブの System にまとめる
+        variant.systems = mergeSystems(
+          mergeSystems(variant.systems, self.instanceSystems ?? []),
+          self.unpackedSystems ?? [],
+        );
+        delete self.instanceSystems;
+        delete self.unpackedSystems;
+      }
+      const copied = Object.entries(prefab.params ?? {});
+      if (copied.length > 0) {
+        // 指す Entity は、あとで新しい ID に付け替える（finishRefs）。名前・必須・説明・並び順は、そのまま
+        const shift = Math.max(-1, ...copied.map(([, p]) => p.order)) + 1;
+        const params: NonNullable<typeof variant.params> = {};
+        for (const [pid, p] of copied) params[variant.params?.[pid] ? newId("pp") : pid] = copy(p);
+        for (const [pid, p] of Object.entries(variant.params ?? {}))
+          params[pid] = { ...p, order: p.order + shift };
+        variant.params = params;
+      }
+    }
     finishRefs(plan, idMapper(mappingsForOwner(snap, owner, expandedMappings)), refs);
+    if (variantTop)
+      plan.cut = {
+        base: prefab.id,
+        baseName: prefab.name,
+        ...(base ? { still: base.name } : {}),
+        fields: brokenPrefabFields(snap, after, options),
+      };
     plan.changes.push({
       entity: id,
       name: source.name,
       kind: "unpack",
-      detail: "プレハブとのつながりを切る（中のインスタンスは残す）",
+      detail: variantTop
+        ? base
+          ? `元のプレハブ「${prefab.name}」とのつながりを切り、「${base.name}」のバリアントにする`
+          : `元のプレハブ「${prefab.name}」とのつながりを切り、ふつうのプレハブにする`
+        : base
+          ? `「${prefab.name}」とのつながりを切り、「${base.name}」のインスタンスにする`
+          : "プレハブとのつながりを切る（中のインスタンスは残す）",
     });
     return { ok: true, plan };
   } catch (e) {
     return { ok: false, reason: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** プレハブ型のフィールド（ADR 0082）のうち、計画のあとで、書いた型に当てはまらなくなる所の数 */
+function brokenPrefabFields(
+  before: ProjectSnapshot,
+  after: ProjectSnapshot,
+  options: PrefabInstanceOptions,
+): number {
+  const defs = new Map(
+    [...BUILTIN_KOKOSTATES, ...before.kokostates, ...(options.kokostates ?? [])].map((k) => [
+      k.id,
+      k,
+    ]),
+  );
+  const fits = (snap: ProjectSnapshot, value: string, type: string) => {
+    const found = prefabTypeInfo(snap, defs, value);
+    const wanted = prefabTypeInfo(snap, defs, type);
+    return !!found && !!wanted && prefabFitsType(found, wanted);
+  };
+  let count = 0;
+  const scan = (states: States | undefined) => {
+    for (const [koko, values] of Object.entries(states ?? {}))
+      for (const field of defs.get(koko)?.fields ?? []) {
+        const schema = schemaOfField(options.schemas, koko, field);
+        if (!schema || !Object.hasOwn(values, field.id)) continue;
+        visitRefs(schema, values[field.id], (target, value, ref) => {
+          if (target !== "prefab" || !ref?.prefab) return;
+          if (fits(before, value, ref.prefab) && !fits(after, value, ref.prefab)) count++;
+        });
+      }
+  };
+  for (const e of [...before.entities, ...(before.prefabEntities ?? [])]) {
+    scan(e.states);
+    for (const patch of Object.values(e.prefabOverrides ?? {})) {
+      scan(patch.states);
+      scan(patch.addedStates);
+    }
+  }
+  return count;
 }
 
 /** 「バリアントとして保存」の名前の初めの値：インスタンスの名前。ほかのプレハブと重なるなら「<元の名前>のバリアント」 */
