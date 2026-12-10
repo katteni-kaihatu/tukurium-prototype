@@ -221,6 +221,16 @@ export function prefabSourceStates(
   return prefabValueStates(snap, source, prefab, address.path);
 }
 
+/** そのプレハブのインスタンスのいちばん上が、プレハブから受け継ぐ KokoState（バリアントは、元を最後までたどる） */
+export function prefabTopStates(
+  snap: ProjectSnapshot,
+  prefabId: string,
+): Record<KokoStateId, KokoStateValues> {
+  const prefab = snap.prefabs?.find((p) => p.id === prefabId);
+  const root = snap.prefabEntities?.find((e) => e.id === prefab?.root);
+  return prefabValueStates(snap, root, prefab, "");
+}
+
 /**
  * 「プレハブの値」として持っている KokoState（インスタンスで足したものと、上書きを見分けるのに使う）。
  * source は、その Entity の由来（プレハブの中の Entity）。source がインスタンス（入れ子・バリアントのいちばん上）なら、
