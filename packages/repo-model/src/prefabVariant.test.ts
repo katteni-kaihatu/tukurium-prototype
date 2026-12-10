@@ -9,10 +9,10 @@ import {
   PrefabExpansionCache,
   prefabProblems,
   prefabSourceStates,
+  prefabUsers,
   variantBaseOf,
   variantsOf,
 } from "./prefab";
-import { planApplyPrefabInstance, planUnpackPrefabInstance } from "./prefabInstance";
 import { prefabUsePath } from "./prefabNesting";
 import {
   newParamName,
@@ -21,7 +21,7 @@ import {
   prefabParamProblems,
   prefabParamResolver,
 } from "./prefabParams";
-import { prefabTypeInfo } from "./prefabTypes";
+import { prefabChain, prefabTypeInfo } from "./prefabTypes";
 import { ProjectDoc } from "./projectDoc";
 import { emptyProject } from "./samples";
 import type { EntityDef, PrefabEntityDef, PrefabEntityOverride, ProjectSnapshot } from "./schema";
@@ -516,49 +516,6 @@ describe("バリアントの問題", () => {
   });
 });
 
-describe("バリアントが関わる適用・戻すは、まだ断る", () => {
-  it("バリアントのインスタンスを戻す・バリアントのいちばん上での適用と戻す", () => {
-    const { snap, target, core, link } = fixture();
-    const top = addVariant(snap, "hard", target, {
-      prefabOverrides: { [core]: hpOverride(link, 300) },
-    });
-    place(snap, "a", "hard", { prefabOverrides: { [core]: hpOverride(link, 500) } });
-    snap.prefabs?.push({ id: "box", name: "箱", root: "box_root", systems: [], keep: [] });
-    snap.prefabEntities?.push(
-      { id: "box_root", prefab: "box", name: "箱", parent: null, order: 0, states: {} },
-      {
-        id: "nested",
-        prefab: "box",
-        name: "中の的",
-        parent: "box_root",
-        order: 0,
-        states: {},
-        instanceOf: { prefab: "hard" },
-      },
-    );
-    const before = structuredClone(snap);
-    for (const id of ["a", "nested"]) {
-      expect(planUnpackPrefabInstance(snap, id)).toEqual({
-        ok: false,
-        reason: "バリアントのインスタンスを「ふつうの Entity に戻す」ことは、まだできません",
-      });
-    }
-    expect(planApplyPrefabInstance(snap, top)).toEqual({
-      ok: false,
-      reason: "バリアントから元のプレハブへの適用は、まだできません",
-    });
-    expect(planUnpackPrefabInstance(snap, top)).toEqual({
-      ok: false,
-      reason: "バリアントと元のプレハブのつながりを切ることは、まだできません",
-    });
-    expect(snap).toEqual(before);
-    // ふつうのプレハブのインスタンスは、今までどおり
-    place(snap, "b", target, { prefabOverrides: { [core]: hpOverride(link, 7) } });
-    expect(planApplyPrefabInstance(snap, "b").ok).toBe(true);
-    expect(planUnpackPrefabInstance(snap, "b").ok).toBe(true);
-  });
-});
-
 describe("バリアントを作る・開いて直す", () => {
   it("createVariant：元と同じフォルダに、Transform を持たない、いちばん上だけのプレハブを作る", () => {
     const { doc, target, core, link } = fixture();
@@ -958,5 +915,395 @@ describe("インスタンスで変えたことから、バリアントを作る�
     expect(top?.states).toEqual({});
     expect(top?.prefabOverrides ?? {}).toEqual({});
     expect(doc.entity(a)?.states[T]).toMatchObject({ position: [1, 2, 3], scale: [7, 7, 7] });
+  });
+});
+
+/**
+ * アウトプットに見えている Entity を、名前で引ける形にする（見た目が変わらないことを比べる）。
+ * ID は付け替わるので、Entity を指す値は「ID」にそろえ、フィールドの並びは問わない。
+ */
+function shownByName(doc: ProjectDoc): Record<string, unknown> {
+  const tidy = (v: unknown): unknown =>
+    typeof v === "string"
+      ? v.replace(/^ent_[0-9a-f]+(\/ent_[0-9a-f]+)*$/, "ID")
+      : Array.isArray(v)
+        ? v.map(tidy)
+        : v && typeof v === "object"
+          ? Object.fromEntries(
+              Object.entries(v)
+                .sort(([x], [y]) => (x < y ? -1 : 1))
+                .map(([k, x]) => [k, tidy(x)]),
+            )
+          : v;
+  return Object.fromEntries(
+    expandPrefabs(doc.snapshot())
+      .entities.filter((e) => e.output === OUT)
+      .map((e) => [e.name, tidy(e.states)]),
+  );
+}
+
+describe("元へ書き戻す（バリアントのいちばん上での「プレハブに適用」）", () => {
+  /** 固い的：芯の hp 300・大きさ 3・Tag・飾り（芯の下。芯を指す）・System・「維持」・パラメータを持つバリアント */
+  function hardTarget() {
+    const f = fixture();
+    const { doc, target, core, link, tag, hard: hardSystem } = f;
+    const hard = doc.createVariant(target, "固い的");
+    const top = doc.prefab(hard)?.root ?? "";
+    doc.setField(`${top}/${core}`, link, "hp", 300);
+    doc.setField(top, T, "scale", [3, 3, 3]);
+    doc.addState(top, tag, { label: "固い" });
+    const deco = doc.addPrefabEntity({
+      prefab: hard,
+      name: "飾り",
+      parent: `${top}/${core}`,
+      states: { [link]: { to: `${top}/${core}`, hp: 1 } },
+    });
+    const def = doc.prefab(hard);
+    if (!def) throw new Error("プレハブがありません");
+    doc.updatePrefab({
+      ...def,
+      systems: [{ id: hardSystem, enabled: true }],
+      keep: [
+        { entity: `${top}/${core}`, koko: link, field: "to" },
+        { entity: deco, koko: link, field: "hp" },
+      ],
+      params: {
+        p_deco: {
+          name: "DecoHp",
+          entity: deco,
+          koko: link,
+          field: "hp",
+          required: false,
+          order: 0,
+        },
+        p_core: {
+          name: "CoreHp",
+          entity: core,
+          koko: link,
+          field: "hp",
+          required: false,
+          order: 1,
+        },
+      },
+    });
+    return { ...f, hardPrefab: hard, top, deco };
+  }
+  const byName = (doc: ProjectDoc, _instance?: string) => shownByName(doc);
+
+  it("上書き・Transform・足した子・System・「維持」が元へ移り、バリアントに差がなくなる", () => {
+    const { doc, target, root, core, link, tag, sys, hard, hardPrefab, top, deco } = hardTarget();
+    const a = doc.addInstance({ output: OUT, prefab: hardPrefab });
+    doc.setField(`${a}/${deco}`, link, "hp", 7);
+    const red = doc.createVariant(hardPrefab, "赤い的");
+    const redTop = doc.prefab(red)?.root ?? "";
+    doc.setField(`${redTop}/${deco}`, link, "hp", 8);
+    const b = doc.addInstance({ output: OUT, prefab: red });
+    doc.setField(`${b}/${deco}`, link, "hp", 9);
+    const before = { a: byName(doc, a), b: byName(doc, b) };
+
+    const result = doc.planApplyPrefabInstance(top);
+    if (!result.ok) throw new Error(result.reason);
+    // 書き戻しが届く所：書き戻す元のバリアントと、その先は数えない
+    expect(result.plan.reach).toEqual({ instances: 0, variants: [] });
+    const plan = doc.applyPrefabInstance(top);
+    const moved = plan.moved[0]?.to ?? "";
+    expect(plan.moved).toEqual([
+      { from: deco, to: moved, expanded: `${top}/${moved}`, name: "飾り" },
+    ]);
+
+    // 元のプレハブへ移る
+    const base = doc.prefabEntities(target);
+    expect(base.find((e) => e.id === core)?.states[link]?.hp).toBe(300);
+    expect(base.find((e) => e.id === root)?.states).toMatchObject({
+      [T]: { scale: [3, 3, 3] },
+      [tag]: { label: "固い" },
+    });
+    expect(base.find((e) => e.id === moved)).toMatchObject({
+      name: "飾り",
+      parent: core,
+      states: { [link]: { to: core, hp: 1 } },
+    });
+    expect(doc.prefab(target)).toMatchObject({
+      systems: [
+        { id: sys, enabled: true },
+        { id: hard, enabled: true },
+      ],
+      keep: expect.arrayContaining([
+        { entity: core, koko: link, field: "hp" },
+        { entity: core, koko: link, field: "to" },
+        { entity: moved, koko: link, field: "hp" },
+      ]),
+    });
+    // バリアントには、差が残らない。パラメータは残り、指す先が付け替わる
+    expect(doc.prefabEntities(hardPrefab).map((e) => e.id)).toEqual([top]);
+    expect(getPrefabOverride(doc.snapshot(), top)).toBeUndefined();
+    expect(getPrefabOverride(doc.snapshot(), `${top}/${core}`)).toBeUndefined();
+    expect(doc.prefab(hardPrefab)).toMatchObject({
+      systems: [],
+      keep: [],
+      params: {
+        p_deco: { name: "DecoHp", entity: moved },
+        p_core: { name: "CoreHp", entity: core },
+      },
+    });
+    expect(doc.prefab(target)?.params).toBeUndefined();
+    const defs = new Map(
+      doc
+        .registry()
+        .all()
+        .map((k) => [k.id, k]),
+    );
+    expect(prefabParamProblems(doc.snapshot(), defs)).toEqual([]);
+    // バリアントのインスタンス・先のバリアント・そのインスタンスの上書きのキーが付け替わり、見た目は変わらない
+    expect(doc.entity(a)?.prefabOverrides).toEqual({ [moved]: { states: { [link]: { hp: 7 } } } });
+    expect(doc.prefabEntity(redTop)?.prefabOverrides).toEqual({
+      [moved]: { states: { [link]: { hp: 8 } } },
+    });
+    expect(doc.entity(b)?.prefabOverrides).toEqual({ [moved]: { states: { [link]: { hp: 9 } } } });
+    expect({ a: byName(doc, a), b: byName(doc, b) }).toEqual(before);
+    expect(prefabProblems(doc.snapshot())).toEqual([]);
+  });
+
+  it("3 段：書き戻した上書きは、元（バリアント）のいちばん上の上書きに入る", () => {
+    const { doc, target, core, link, hardPrefab, top } = hardTarget();
+    const red = doc.createVariant(hardPrefab, "赤い的");
+    const redTop = doc.prefab(red)?.root ?? "";
+    doc.setField(`${redTop}/${core}`, link, "hp", 900);
+    doc.setField(redTop, T, "scale", [5, 5, 5]);
+    const a = doc.addInstance({ output: OUT, prefab: red });
+    const before = byName(doc, a);
+    doc.applyPrefabInstance(redTop);
+    expect(doc.prefabEntity(top)?.prefabOverrides?.[core]).toEqual({
+      states: { [link]: { hp: 900 } },
+    });
+    expect(doc.prefabEntity(top)?.states[T]).toEqual({ scale: [5, 5, 5] });
+    expect(getPrefabOverride(doc.snapshot(), redTop)).toBeUndefined();
+    expect(doc.prefabEntities(target).find((e) => e.id === core)?.states[link]?.hp).toBe(100);
+    // 置いたインスタンスは、置いたときの大きさを持つ（置き方）ので、見た目は変わらない
+    expect(byName(doc, a)).toEqual(before);
+  });
+
+  it("prefabUsers：アウトプットとプレハブの中のインスタンス、何段先のバリアントとそのインスタンスを数える", () => {
+    const { doc, target, hardPrefab } = hardTarget();
+    const red = doc.createVariant(hardPrefab, "赤い的");
+    const blue = doc.createVariant(target, "青い的");
+    const first = doc.addInstance({ output: OUT, prefab: target });
+    doc.addInstance({ output: OUT, prefab: hardPrefab });
+    doc.addInstance({ output: OUT, prefab: red });
+    const box = doc.addPrefab("箱");
+    doc.addInstance({ ownerPrefab: box, prefab: blue });
+    const snap = doc.snapshot();
+    const names = (u: ReturnType<typeof prefabUsers>) => u.variants.map((p) => p.name).sort();
+    const all = prefabUsers(snap, target);
+    expect(all.instances).toBe(4);
+    expect(names(all)).toEqual(["固い的", "赤い的", "青い的"]);
+    // 適用するインスタンス自身は数えない
+    expect(prefabUsers(snap, target, { entity: first }).instances).toBe(3);
+    // 書き戻す元のバリアントと、そのインスタンス・その先は数えない
+    const fromHard = prefabUsers(snap, target, { prefab: hardPrefab });
+    expect(fromHard.instances).toBe(2);
+    expect(names(fromHard)).toEqual(["青い的"]);
+    // 輪になっていても止まる
+    const loop = structuredClone(snap);
+    const baseRoot = loop.prefabEntities?.find((e) => e.id === loop.prefabs?.[0]?.root);
+    if (baseRoot) baseRoot.instanceOf = { prefab: red };
+    expect(() => prefabUsers(loop, target)).not.toThrow();
+  });
+
+  it("ライブラリではないふつうのインスタンスの適用にも、届く所が付く", () => {
+    const { doc, target, core, link, hardPrefab } = hardTarget();
+    const a = doc.addInstance({ output: OUT, prefab: target });
+    doc.addInstance({ output: OUT, prefab: target });
+    doc.setField(`${a}/${core}`, link, "hp", 1);
+    const result = doc.planApplyPrefabInstance(a);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.plan.reach).toEqual({ instances: 1, variants: ["固い的"] });
+    expect(hardPrefab).toBeDefined();
+  });
+});
+
+describe("つながりを切る・バリアントのインスタンスを戻す", () => {
+  const byName = (doc: ProjectDoc, _instance?: string) => shownByName(doc);
+  function hardTarget() {
+    const f = fixture();
+    const { doc, target, core, link, tag, hard: hardSystem } = f;
+    const base = doc.prefab(target);
+    if (!base) throw new Error("プレハブがありません");
+    doc.updatePrefab({
+      ...base,
+      params: {
+        p_hp: { name: "Hp", entity: core, koko: link, field: "hp", required: true, order: 0 },
+      },
+    });
+    const hard = doc.createVariant(target, "固い的");
+    const top = doc.prefab(hard)?.root ?? "";
+    doc.setField(`${top}/${core}`, link, "hp", 300);
+    doc.setField(top, T, "scale", [3, 3, 3]);
+    doc.addState(top, tag, { label: "固い" });
+    const deco = doc.addPrefabEntity({
+      prefab: hard,
+      name: "飾り",
+      parent: `${top}/${core}`,
+      states: { [link]: { to: `${top}/${core}`, hp: 1 } },
+    });
+    const def = doc.prefab(hard);
+    if (!def) throw new Error("プレハブがありません");
+    doc.updatePrefab({
+      ...def,
+      systems: [{ id: hardSystem, enabled: true }],
+      params: {
+        p_deco: {
+          name: "DecoHp",
+          entity: deco,
+          koko: link,
+          field: "hp",
+          required: false,
+          order: 0,
+        },
+      },
+    });
+    return { ...f, hardPrefab: hard, top, deco };
+  }
+  const defsOf = (doc: ProjectDoc) =>
+    new Map(
+      doc
+        .registry()
+        .all()
+        .map((k) => [k.id, k]),
+    );
+
+  it("いちばん上で切る：ふつうのプレハブになり、見た目・パラメータの名前と型は変わらない", () => {
+    const { doc, target, core, link, sys, hard, hardPrefab, top, deco } = hardTarget();
+    const a = doc.addInstance({ output: OUT, prefab: hardPrefab });
+    doc.setField(`${a}/${core}`, link, "hp", 500);
+    doc.setField(`${a}/${deco}`, link, "hp", 5);
+    const before = byName(doc, a);
+    const params = prefabTypeInfo(doc.snapshot(), defsOf(doc), hardPrefab)?.params.map((p) => [
+      p.name,
+      p.required,
+    ]);
+    const plan = doc.unpackPrefabInstance(top);
+    expect(plan.cut).toMatchObject({ base: target, baseName: "的", fields: 0 });
+    expect(plan.cut?.still).toBeUndefined();
+    const newCore = plan.moved.find((m) => m.name === "芯")?.to ?? "";
+    expect(doc.prefabEntity(top)?.instanceOf).toBeUndefined();
+    expect(variantBaseOf(doc.snapshot(), hardPrefab)).toBeUndefined();
+    expect(prefabChain(doc.snapshot(), hardPrefab)).toEqual([hardPrefab]);
+    expect(doc.prefabEntity(newCore)).toMatchObject({ prefab: hardPrefab, name: "芯" });
+    expect(doc.prefabEntity(newCore)?.states[link]).toMatchObject({ hp: 300, to: top });
+    expect(doc.prefabEntity(deco)).toMatchObject({ parent: newCore });
+    expect(doc.prefabEntity(deco)?.states[link]?.to).toBe(newCore);
+    expect(doc.prefabEntity(top)?.states[T]?.scale).toEqual([3, 3, 3]);
+    expect(doc.prefab(hardPrefab)?.systems).toEqual([
+      { id: hard, enabled: true },
+      { id: sys, enabled: true },
+    ]);
+    expect(doc.prefab(hardPrefab)?.keep).toEqual([{ entity: newCore, koko: link, field: "hp" }]);
+    // 元から受け継いでいたパラメータは、写されて、新しい ID を指す
+    expect(doc.prefab(hardPrefab)?.params).toMatchObject({
+      p_hp: { name: "Hp", entity: newCore, required: true, order: 0 },
+      p_deco: { name: "DecoHp", entity: deco, order: 1 },
+    });
+    expect(
+      prefabTypeInfo(doc.snapshot(), defsOf(doc), hardPrefab)?.params.map((p) => [
+        p.name,
+        p.required,
+      ]),
+    ).toEqual(params);
+    // 置いたインスタンスの上書きのキーも付け替わる
+    expect(doc.entity(a)?.prefabOverrides).toEqual({
+      [newCore]: { states: { [link]: { hp: 500 } } },
+      [deco]: { states: { [link]: { hp: 5 } } },
+    });
+    expect(byName(doc, a)).toEqual(before);
+    expect(prefabProblems(doc.snapshot())).toEqual([]);
+    // 元のプレハブは変わらない
+    expect(doc.prefabEntities(target).find((e) => e.id === core)?.states[link]?.hp).toBe(100);
+  });
+
+  it("3 段で切る：元の元のバリアントになり、元の元のパラメータは受け継いだまま", () => {
+    const { doc, target, core, link, hardPrefab, top, deco } = hardTarget();
+    const red = doc.createVariant(hardPrefab, "赤い的");
+    const redTop = doc.prefab(red)?.root ?? "";
+    doc.setField(`${redTop}/${core}`, link, "hp", 900);
+    doc.setField(`${redTop}/${deco}`, link, "hp", 90);
+    const a = doc.addInstance({ output: OUT, prefab: red });
+    const before = byName(doc, a);
+    const plan = doc.unpackPrefabInstance(redTop);
+    expect(plan.cut).toMatchObject({ baseName: "固い的", still: "的" });
+    const newDeco = plan.moved.find((m) => m.name === "飾り")?.to ?? "";
+    expect(prefabChain(doc.snapshot(), red)).toEqual([red, target]);
+    expect(doc.prefabEntity(redTop)).toMatchObject({
+      instanceOf: { prefab: target },
+      // 「固い的」のいちばん上の上書きに、「赤い的」の上書きを重ねたもの
+      prefabOverrides: { [core]: { states: { [link]: { hp: 900 } } } },
+    });
+    expect(doc.prefabEntity(redTop)?.states[T]).toEqual({ scale: [3, 3, 3] });
+    expect(doc.prefabEntity(newDeco)).toMatchObject({
+      prefab: red,
+      parent: `${redTop}/${core}`,
+      states: { [link]: { to: `${redTop}/${core}`, hp: 90 } },
+    });
+    // 「固い的」のパラメータ（一段分）は写し、「的」のパラメータは受け継ぐ
+    expect(doc.prefab(red)?.params).toMatchObject({ p_deco: { name: "DecoHp", entity: newDeco } });
+    expect(
+      prefabTypeInfo(doc.snapshot(), defsOf(doc), red)?.params.map((p) => [p.name, p.owner]),
+    ).toEqual([
+      ["Hp", target],
+      ["DecoHp", red],
+    ]);
+    expect(byName(doc, a)).toEqual(before);
+    // 「固い的」は変わらない
+    expect(
+      doc
+        .prefabEntities(hardPrefab)
+        .map((e) => e.id)
+        .sort(),
+    ).toEqual([top, deco].sort());
+    expect(prefabProblems(doc.snapshot())).toEqual([]);
+  });
+
+  it("置いたバリアントのインスタンスを戻す：元のインスタンスになり、足した子はふつうの Entity になる", () => {
+    for (const where of ["output", "prefab"] as const) {
+      const { doc, target, core, link, tag, sys, hard, hardPrefab, deco } = hardTarget();
+      const box = doc.addPrefab(`箱 ${where}`);
+      const a =
+        where === "output"
+          ? doc.addInstance({ output: OUT, prefab: hardPrefab, position: [4, 0, 0] })
+          : doc.addInstance({ ownerPrefab: box, prefab: hardPrefab, position: [4, 0, 0] });
+      doc.setField(`${a}/${core}`, link, "to", `${a}/${deco}`);
+      doc.setField(`${a}/${deco}`, link, "hp", 5);
+      doc.setField(a, tag, "label", "置いた");
+      const shownIn = where === "output" ? a : doc.addInstance({ output: OUT, prefab: box });
+      const at = where === "output" ? a : `${shownIn}/${a}`;
+      const before = byName(doc, at);
+      const plan = doc.unpackPrefabInstance(a);
+      expect(plan.cut).toBeUndefined();
+      const newDeco = plan.moved.find((m) => m.name === "飾り")?.to ?? "";
+      const self = where === "output" ? doc.entity(a) : doc.prefabEntity(a);
+      expect(self).toMatchObject({
+        instanceOf: { prefab: target },
+        // バリアントのいちばん上の上書きに、インスタンスの上書きを重ねたもの
+        prefabOverrides: { [core]: { states: { [link]: { hp: 300, to: newDeco } } } },
+        // バリアントで足した KokoState は、インスタンスで足したものになる
+        states: { [tag]: { label: "置いた" } },
+        unpackedSystems: [{ id: hard, enabled: true }],
+      });
+      expect(self?.states[T]).toMatchObject({ position: [4, 0, 0], scale: [3, 3, 3] });
+      const child = where === "output" ? doc.entity(newDeco) : doc.prefabEntity(newDeco);
+      expect(child).toMatchObject({
+        name: "飾り",
+        parent: `${a}/${core}`,
+        states: { [link]: { to: `${a}/${core}`, hp: 5 } },
+      });
+      expect(child?.instanceOf).toBeUndefined();
+      expect(byName(doc, at)).toEqual(before);
+      // 元の System も、バリアントの System も動く
+      const systems = expandPrefabs(doc.snapshot()).outputs.find((o) => o.id === OUT)?.systems;
+      expect(systems?.map((s) => s.id)).toEqual(expect.arrayContaining([sys, hard]));
+      expect(prefabProblems(doc.snapshot())).toEqual([]);
+      // バリアントは変わらない
+      expect(doc.prefabEntities(hardPrefab).length).toBe(2);
+    }
   });
 });

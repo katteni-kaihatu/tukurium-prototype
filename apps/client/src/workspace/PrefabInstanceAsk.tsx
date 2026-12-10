@@ -1,4 +1,4 @@
-import type { PrefabInstancePlan } from "@tukurium/repo-model";
+import { type PrefabInstancePlan, usersOf } from "@tukurium/repo-model";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePanelPopover } from "../panels/popover";
@@ -6,6 +6,7 @@ import { useCanEdit, useProject } from "./hooks";
 import styles from "./PrefabFromEntityAsk.module.css";
 import { useWorkspace } from "./store";
 import ui from "./ui.module.css";
+import { useDependencyGraph } from "./useProblems";
 
 export type PrefabInstanceAction = "apply" | "unpack" | "variant";
 
@@ -64,15 +65,59 @@ export function PrefabInstanceAsk({
   }, [anchor, onClose]);
 
   const name = project.findEntity(entityId)?.name ?? "Entity";
+  const graph = useDependencyGraph();
+  /** 開いているバリアントの、いちばん上の Entity（ADR 0085）：適用は元への書き戻し、戻すは元とのつながりを切ること */
+  const top = project.prefabEntity(entityId);
+  const variantTop = !!top && project.prefab(top.prefab)?.root === entityId;
   const label =
     action === "apply"
-      ? "プレハブに適用"
+      ? variantTop
+        ? "元のプレハブに適用"
+        : "プレハブに適用"
       : action === "variant"
         ? "バリアントとして保存"
-        : "ふつうの Entity に戻す";
+        : variantTop
+          ? "元とのつながりを切る"
+          : "ふつうの Entity に戻す";
+  const heading =
+    action === "unpack" && variantTop
+      ? `「${name}」の、元とのつながりを切る`
+      : `「${name}」を${label}`;
   /** インスタンスで変えたことを、プレハブへ移す形（適用・バリアントとして保存） */
   const moving = action !== "unpack";
   const plan: PrefabInstancePlan | null = result.ok ? result.plan : null;
+  /** 確認のはじめの説明 */
+  const lead = (plan: PrefabInstancePlan) =>
+    action === "variant"
+      ? `「${plan.variant?.baseName ?? plan.prefabName}」を元にした新しいプレハブ（バリアント）を作り、このインスタンスで変えた所を移します。元のプレハブは変わりません。このインスタンスは、作ったバリアントのインスタンスになります。名前・親・並び順・場所・向き・大きさは、そのままです。`
+      : action === "apply"
+        ? variantTop
+          ? `このバリアントで変えた所（上書き・場所・向き・大きさ・足した Entity・System・「維持」の印）を、元のプレハブ「${plan.prefabName}」に書き戻します。書き戻したあと、このバリアントは元と同じ中身になります。パラメータは、このバリアントに残ります。`
+          : "このインスタンスで変えた所をプレハブに書き戻し、ほかのインスタンスにも反映します。適用した上書きは消えます。このインスタンスの名前・親・並び順・場所・向き・大きさは、そのままです。"
+        : variantTop
+          ? `元のプレハブ「${plan.prefabName}」から来た中身を、このプレハブの中の Entity として写し、つながりを切ります。あとで「${plan.prefabName}」を変えても反映されません。見た目と、パラメータの名前・型は変わりません。`
+          : "いまの中身を残して、このプレハブとのつながりを切ります。あとでプレハブを変えても反映されません。中にある別のプレハブのインスタンスは、そのまま残ります。";
+  /** 適用・書き戻しが届く所 */
+  const reachNote = (plan: PrefabInstancePlan) => {
+    const reach = plan.reach;
+    if (!reach) return null;
+    if (reach.instances + reach.variants.length === 0)
+      return `「${plan.prefabName}」を使っている所は、ほかにありません。`;
+    const names = reach.variants
+      .slice(0, 3)
+      .map((v) => `「${v}」`)
+      .join("");
+    const more = reach.variants.length > 3 ? ` ほか ${reach.variants.length - 3} 個` : "";
+    return `「${plan.prefabName}」を使っている所に反映します：インスタンス ${reach.instances} 個、バリアント ${reach.variants.length} 個${
+      reach.variants.length > 0 ? `（${names}${more}）` : ""
+    }。そこで上書きしている所は、そのままです。`;
+  };
+  const importing = plan
+    ? graph
+      ? usersOf(graph, { kind: "prefab", id: plan.owner.id }).filter((u) => u.kind === "system")
+          .length
+      : 0
+    : 0;
   const registry = project.registry();
   const fieldLabel = (koko: string, field: string) => {
     const def = registry.get(koko);
@@ -108,15 +153,13 @@ export function PrefabInstanceAsk({
       ref={box}
       className={styles.ask}
       role="dialog"
-      aria-label={`${name} を${label}`}
+      aria-label={heading}
       style={style}
       onKeyDown={(e) => {
         if (e.key === "Escape") onClose();
       }}
     >
-      <b className={styles.title}>
-        「{name}」を{label}
-      </b>
+      <b className={styles.title}>{heading}</b>
       {action === "variant" && (
         <label className={ui.field}>
           <span className={ui.label}>バリアントの名前</span>
@@ -132,13 +175,19 @@ export function PrefabInstanceAsk({
         <p className={ui.error}>{result.ok ? "" : result.reason}</p>
       ) : (
         <>
-          <p className={ui.muted}>
-            {action === "variant"
-              ? `「${plan.variant?.baseName ?? plan.prefabName}」を元にした新しいプレハブ（バリアント）を作り、このインスタンスで変えた所を移します。元のプレハブは変わりません。このインスタンスは、作ったバリアントのインスタンスになります。名前・親・並び順・場所・向き・大きさは、そのままです。`
-              : action === "apply"
-                ? "このインスタンスで変えた所をプレハブに書き戻し、ほかのインスタンスにも反映します。適用した上書きは消えます。このインスタンスの名前・親・並び順・場所・向き・大きさは、そのままです。"
-                : "いまの中身を残して、このプレハブとのつながりを切ります。あとでプレハブを変えても反映されません。中にある別のプレハブのインスタンスは、そのまま残ります。"}
-          </p>
+          <p className={ui.muted}>{lead(plan)}</p>
+
+          {action === "apply" && plan.reach && <p className={ui.notice}>{reachNote(plan)}</p>}
+          {plan.cut && (
+            <p className={ui.notice}>
+              切ったあと、このプレハブは「{plan.cut.baseName}
+              」のプレハブ型・インスタンス型に当てはまらなくなります
+              {plan.cut.still ? `（「${plan.cut.still}」の型には、当てはまったままです）` : ""}。「
+              {plan.cut.baseName}」の型のフィールドに入れている所は {plan.cut.fields}{" "}
+              か所、このプレハブを import している System は {importing}{" "}
+              個です。これらは、あとで問題や型エラーになることがあります。
+            </p>
+          )}
 
           <section className={styles.part} aria-label="変更する所">
             <h4 className={styles.heading}>変更する所（{plan.changes.length} か所）</h4>

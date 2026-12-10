@@ -221,6 +221,39 @@ export function prefabSourceStates(
   return prefabValueStates(snap, source, prefab, address.path);
 }
 
+/**
+ * プレハブを使っている所：直したとき（「プレハブに適用」・書き戻し）に届く所（ADR 0085）。
+ * そのプレハブのインスタンス（アウトプットとプレハブの中）と、バリアント（何段先も）と、そのインスタンスを数える。
+ * skip は数えないもの：書き戻す元のバリアント（そのインスタンスと、その先のバリアントも）か、適用するインスタンス自身。
+ * 輪は止める。
+ */
+export function prefabUsers(
+  snap: ProjectSnapshot,
+  prefabId: string,
+  skip: { prefab?: string; entity?: string } = {},
+): { instances: number; variants: PrefabDef[] } {
+  const all: (EntityDef | PrefabEntityDef)[] = [...snap.entities, ...(snap.prefabEntities ?? [])];
+  const variants: PrefabDef[] = [];
+  const seen = new Set<string>([prefabId, ...(skip.prefab ? [skip.prefab] : [])]);
+  let instances = 0;
+  const visit = (id: string) => {
+    for (const e of all) {
+      if (e.instanceOf?.prefab !== id || e.id === skip.entity) continue;
+      if (!isVariantTop(snap, e)) {
+        instances++;
+        continue;
+      }
+      const variant = snap.prefabs?.find((p) => "prefab" in e && p.id === e.prefab);
+      if (!variant || seen.has(variant.id)) continue;
+      seen.add(variant.id);
+      variants.push(variant);
+      visit(variant.id);
+    }
+  };
+  visit(prefabId);
+  return { instances, variants };
+}
+
 /** そのプレハブのインスタンスのいちばん上が、プレハブから受け継ぐ KokoState（バリアントは、元を最後までたどる） */
 export function prefabTopStates(
   snap: ProjectSnapshot,
