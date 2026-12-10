@@ -31,6 +31,8 @@ import type {
  * - インスタンスの Entity が、プレハブのいちばん上の Entity に当たる（ID・名前・親・並び順はインスタンスのもの）
  * - プレハブの中のほかの Entity は、「インスタンスの ID / プレハブの中の Entity の ID」という ID で足す
  * - プレハブの System と「維持」の印は、インスタンスを置いたアウトプットに足し合わせる
+ * - プレハブのいちばん上の Entity がインスタンスの印を持つものは、バリアント（ADR 0085）。元のプレハブを、
+ *   ID の頭が空の入れ子として開く（元から来た Entity は、元のプレハブの中と同じ「ルートからの ID」で並ぶ）
  */
 
 /** 展開した Entity の ID の区切り。Entity の ID そのものには使えない */
@@ -133,9 +135,7 @@ export function getPrefabOverride(
   const prefab = snap.prefabs?.find((p) => p.id === address.instance.instanceOf?.prefab);
   const sourceId = address.path ? address.path.split("/").at(-1) : prefab?.root;
   const source = snap.prefabEntities?.find((e) => e.id === sourceId);
-  const nested = snap.prefabs?.find((p) => p.id === source?.instanceOf?.prefab);
-  const nestedRoot = snap.prefabEntities?.find((e) => e.id === nested?.root);
-  const sourceStates = { ...nestedRoot?.states, ...source?.states };
+  const sourceStates = prefabValueStates(snap, source, prefab, address.path);
   const local = Object.fromEntries(
     Object.entries(address.path === "" ? address.instance.states : {}).filter(
       ([koko, values]) =>
@@ -158,6 +158,43 @@ export function getPrefabOverride(
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
+/**
+ * 「プレハブの値」として持っている KokoState（インスタンスで足したものと、上書きを見分けるのに使う）。
+ * source は、その Entity の由来（プレハブの中の Entity）。source がインスタンス（入れ子・バリアントのいちばん上）なら、
+ * 元のプレハブのいちばん上を、最後までたどって集める（ADR 0085。輪は止める）。外側が勝つ。
+ * バリアントが、元から来た Entity に足した KokoState（いちばん上の上書きの addedStates）も、プレハブの値に数える。
+ */
+function prefabValueStates(
+  snap: ProjectSnapshot,
+  source: PrefabEntityDef | undefined,
+  prefab: PrefabDef | undefined,
+  path: string,
+): Record<KokoStateId, KokoStateValues> {
+  const rootOf = (prefabId: string | undefined) => {
+    const def = snap.prefabs?.find((p) => p.id === prefabId);
+    return snap.prefabEntities?.find((e) => e.id === def?.root);
+  };
+  /** 外側から順に集めたもの（あとで、内側から重ねる） */
+  const layers: Record<KokoStateId, KokoStateValues>[] = [];
+  const seen = new Set<string>();
+  for (let at = source; at && !seen.has(at.id); at = rootOf(at.instanceOf?.prefab)) {
+    seen.add(at.id);
+    layers.push(at.states);
+    if (at.instanceOf) layers.push(at.prefabOverrides?.[""]?.addedStates ?? {});
+  }
+  // 中の Entity：インスタンスのプレハブがバリアントなら、いちばん上の上書きで足した KokoState も、プレハブの値
+  if (path !== "") {
+    const chain = new Set<string>();
+    for (let at = rootOf(prefab?.id); at && !chain.has(at.id); at = rootOf(at.instanceOf?.prefab)) {
+      chain.add(at.id);
+      if (at.instanceOf) layers.push(at.prefabOverrides?.[path]?.addedStates ?? {});
+    }
+  }
+  const out: Record<KokoStateId, KokoStateValues> = {};
+  for (const layer of layers.reverse()) Object.assign(out, layer);
+  return out;
+}
+
 export interface ExpandOptions {
   /** TypeScript で作ったフィールドのスキーマ（あれば、入れ子の値の中の参照も付け替える） */
   schemas?: FieldSchemas;
@@ -171,6 +208,14 @@ export interface ExpandOptions {
    */
   thorough?: boolean;
 }
+
+/** Transform の初めの値（元のプレハブがないバリアントのいちばん上が、Transform を持たないときに補う） */
+const TRANSFORM_DEFAULTS: KokoStateValues = Object.fromEntries(
+  (BUILTIN_KOKOSTATES.find((k) => k.id === BUILTIN.Transform)?.fields ?? []).map((f) => [
+    f.id,
+    f.default,
+  ]),
+) as KokoStateValues;
 
 /** テンプレートの中の Entity の参照に付ける印（展開のときに、インスタンスの ID に付け替える） */
 const MARK = "\u0000";
@@ -521,10 +566,11 @@ class Expander {
       if (visited.has(e.id)) return; // 親子が輪になっている（壊れたデータ）
       visited.add(e.id);
       const rel = e.id === root.id ? "" : e.id;
-      const own = marked(e.states);
+      const top = e.id === root.id;
+      // いちばん上の Entity のインスタンスの印は、バリアント（ADR 0085）：ID の頭が空の入れ子として開く
+      const link = e.instanceOf;
       mergeSystems(systems, e.unpackedSystems ?? []);
       const origin = { prefab: prefabId, entity: e.id };
-      const link = e.id === root.id ? undefined : e.instanceOf;
       let nested: Template | null = null;
       if (link) {
         if (inside.includes(link.prefab)) cyclic = true;
@@ -535,6 +581,12 @@ class Expander {
         }
       }
       const nestedRoot = nested?.entities[0];
+      // 元のプレハブがないバリアントのいちばん上は、Transform を持たないことがある。初めの値で補う
+      const own = marked(
+        top && link && !nestedRoot && !e.states[BUILTIN.Transform]
+          ? { ...e.states, [BUILTIN.Transform]: TRANSFORM_DEFAULTS }
+          : e.states,
+      );
       if (!nested || !nestedRoot) {
         entities.push({
           rel,
@@ -561,7 +613,8 @@ class Expander {
           order: e.order,
           states,
           refs: this.refFields(states),
-          origin: nestedRoot.origin,
+          // いちばん上の由来は、バリアント（内側にすると、バリアントのインスタンスが元のインスタンスに見える）
+          origin: top ? origin : nestedRoot.origin,
         });
         for (const t of nested.entities.slice(1))
           entities.push({
@@ -585,10 +638,12 @@ class Expander {
     visit(root, null);
 
     // 内側の上書きは template の中で済んでいる。外側のインスタンスの分を最後に重ねる。
+    // いちばん上の Entity（バリアント）の分は、ID の頭を空にして重ねる。
     for (const e of all) {
-      if (!e.instanceOf || e.id === root.id) continue;
+      if (!e.instanceOf) continue;
+      const head = e.id === root.id ? "" : e.id;
       for (const [path, patch] of Object.entries(e.prefabOverrides ?? {})) {
-        const at = entities.findIndex((t) => t.rel === join(e.id, path));
+        const at = entities.findIndex((t) => t.rel === join(head, path));
         const before = entities[at];
         if (!before) continue;
         const values = marked(
@@ -599,9 +654,10 @@ class Expander {
           ...values,
           ...(patch.name === undefined ? {} : { name: patch.name }),
           ...(patch.order === undefined ? {} : { order: patch.order }),
-          ...(patch.parent === undefined
+          // いちばん上の Entity は、親を持たない
+          ...(patch.parent === undefined || before.rel === ""
             ? {}
-            : { parent: patch.parent === null ? e.id : (relOf(patch.parent) ?? patch.parent) }),
+            : { parent: patch.parent === null ? head : (relOf(patch.parent) ?? patch.parent) }),
         };
       }
     }
@@ -1072,9 +1128,9 @@ export function expandPrefabForEdit(
         output: prefabId,
       };
     }
-    // いちばん上の Entity が持つインスタンスの印は、使わない（展開でも数えない）
-    const { instanceOf: _link, ...root } = e;
-    return { ...root, parent: null, output: prefabId };
+    // いちばん上の Entity のインスタンスの印（バリアント。ADR 0085）は残す。元から来た Entity は、
+    // 入れ子と同じく「いちばん上の ID / ルートからの ID」で出る
+    return { ...e, parent: null, output: prefabId };
   });
   const output: OutputDef = {
     id: prefabId,
@@ -1083,10 +1139,17 @@ export function expandPrefabForEdit(
     systems: prefab.systems,
     keep: prefab.keep,
   };
-  return new Expander({ ...snap, entities, outputs: [output] }, options).run(
+  const view = new Expander({ ...snap, entities, outputs: [output] }, options).run(
     [prefabId],
     prefab.deletedParents,
   );
+  // 元のプレハブがない（開けない）バリアントのいちばん上は、Transform を持たないことがある。初めの値で補う
+  const at = view.entities.findIndex((e) => e.id === prefab.root);
+  const top = view.entities[at];
+  if (!top || top.states[BUILTIN.Transform]) return view;
+  const filled = [...view.entities];
+  filled[at] = { ...top, states: { ...top.states, [BUILTIN.Transform]: TRANSFORM_DEFAULTS } };
+  return { ...view, entities: filled };
 }
 
 export type PrefabProblem =
@@ -1102,10 +1165,10 @@ export type PrefabOwner = { kind: "output"; id: string } | { kind: "prefab"; id:
 export function prefabProblems(snap: ProjectSnapshot): PrefabProblem[] {
   const prefabs = new Map((snap.prefabs ?? []).map((p) => [p.id, p]));
   const out: PrefabProblem[] = [];
-  /** プレハブ → 中で使っているプレハブ（いちばん上の Entity のものは数えない） */
+  /** プレハブ → 中で使っているプレハブ（いちばん上の Entity のもの＝バリアントの元も数える） */
   const uses = new Map<string, Set<string>>();
   for (const e of snap.prefabEntities ?? []) {
-    if (!e.instanceOf || prefabs.get(e.prefab)?.root === e.id) continue;
+    if (!e.instanceOf) continue;
     const set = uses.get(e.prefab) ?? new Set<string>();
     set.add(e.instanceOf.prefab);
     uses.set(e.prefab, set);
@@ -1135,7 +1198,7 @@ export function prefabProblems(snap: ProjectSnapshot): PrefabProblem[] {
       });
   }
   for (const e of snap.prefabEntities ?? []) {
-    if (!e.instanceOf || prefabs.get(e.prefab)?.root === e.id) continue;
+    if (!e.instanceOf) continue;
     const owner: PrefabOwner = { kind: "prefab", id: e.prefab };
     const target = e.instanceOf.prefab;
     if (!prefabs.has(target)) {

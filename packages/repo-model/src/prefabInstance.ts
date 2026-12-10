@@ -230,6 +230,23 @@ function prepare(
     "output" in source
       ? { kind: "output", id: source.output }
       : { kind: "prefab", id: source.prefab };
+  // バリアント（ADR 0085）が関わる適用・戻すは、まだ作っていない。今の処理のまま動かすと、元から来た中身や
+  // 上書きのキーが合わなくなるので、断る（ロードマップの「プレハブの一部を上書きしてバリアントを作る」の V3・V4 で外す）
+  const variantTop =
+    owner.kind === "prefab" && snap.prefabs?.find((p) => p.id === owner.id)?.root === id;
+  const ofVariant = definition.some((e) => e.id === prefab.root && e.instanceOf);
+  if (variantTop)
+    throw new Error(
+      apply
+        ? "バリアントから元のプレハブへの適用は、まだできません"
+        : "バリアントと元のプレハブのつながりを切ることは、まだできません",
+    );
+  if (ofVariant)
+    throw new Error(
+      apply
+        ? "バリアントのインスタンスからの「プレハブに適用」は、まだできません"
+        : "バリアントのインスタンスを「ふつうの Entity に戻す」ことは、まだできません",
+    );
   if (owner.kind === "output" && snap.outputs.find((o) => o.id === owner.id)?.kind === "library")
     throw new Error("ライブラリの中の Entity は変えられません");
   const view =

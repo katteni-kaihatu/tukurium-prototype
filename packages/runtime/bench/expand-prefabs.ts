@@ -4,6 +4,7 @@
 // 駒は、いちばん上の Entity と子が 3 つ（子の一つは、いちばん上を指す参照を持つ）。
 // 列は駒を 4 つ、盤は列を 4 つ持つので、インスタンス 1 個が 69 個の Entity になる。
 // rich で始まる値は、インスタンスごとに上書き・足した Entity があり、プレハブが System を持つ形のもの。
+// variant で始まる値は、3 段のバリアントのインスタンスを置いたもの（plain は、比べるための、ふつうのプレハブ）。
 import { FIELD_TYPE } from "@tukurium/eks";
 import {
   BUILTIN,
@@ -142,6 +143,84 @@ for (const n of [1, 10, 100, 300]) {
     // 展開して、表示用の World を組み立てる
     buildWorldMs: time(() => void buildWorld(snap, OUT, undefined, { cache }), 5),
   });
+}
+
+// バリアント（ADR 0085）：3 段のバリアント（駒 → 固い駒 → 赤い駒）のインスタンスを N 個置く。
+// 固い駒は、駒の中の値を一つ上書きする。赤い駒は、さらに一つ上書きし、子を一つ足す（Entity 5 個）。
+// plain は、同じ数の駒（Entity 4 個）を置いたもの。
+function variantProject(n: number, variant: boolean) {
+  const doc = new ProjectDoc();
+  doc.load(emptyProject("bench"));
+  const piece = doc.addPrefab("駒");
+  const pieceRoot = doc.prefab(piece)?.root ?? "";
+  doc.addState(pieceRoot, BUILTIN.Mesh, { shape: "cylinder" });
+  const parts: string[] = [];
+  for (let i = 0; i < 3; i++)
+    parts.push(
+      doc.addPrefabEntity({
+        prefab: piece,
+        name: `部品${i}`,
+        states: {
+          [BUILTIN.Transform]: { position: [0, i * 0.2, 0] },
+          [BUILTIN.Mesh]: { shape: "box" },
+        },
+      }),
+    );
+  const makeVariant = (name: string, base: string, part: string) => {
+    const id = doc.addPrefab(name);
+    const def = doc.prefab(id);
+    if (!def) throw new Error("プレハブがありません");
+    doc.restorePrefab(def, [
+      {
+        id: def.root,
+        prefab: id,
+        name,
+        parent: null,
+        order: 0,
+        states: {},
+        instanceOf: { prefab: base },
+        prefabOverrides: { [part]: { states: { [BUILTIN.Mesh]: { shape: "sphere" } } } },
+      },
+    ]);
+    return id;
+  };
+  const hard = makeVariant("固い駒", piece, parts[0] ?? "");
+  const red = makeVariant("赤い駒", hard, parts[1] ?? "");
+  doc.addPrefabEntity({
+    prefab: red,
+    name: "飾り",
+    states: { [BUILTIN.Transform]: { position: [0, 1, 0] } },
+  });
+  for (let i = 0; i < n; i++)
+    doc.addInstance({
+      output: OUT,
+      prefab: variant ? red : piece,
+      position: [(i % 10) * 5, 0, Math.floor(i / 10) * 5],
+    });
+  return { doc, leaf: parts[2] ?? "" };
+}
+
+for (const n of [100, 1000]) {
+  const row: Record<string, number | string> = { variantInstances: n };
+  for (const variant of [false, true]) {
+    const { doc, leaf } = variantProject(n, variant);
+    const snap = doc.snapshot();
+    const cache = new PrefabExpansionCache();
+    expandPrefabs(snap, { cache });
+    // いちばん元のプレハブ（駒）の中を変えた制作データ（駒・固い駒・赤い駒を作り直すことになる）
+    doc.setField(leaf, BUILTIN.Transform, "position", [0, 9, 0]);
+    const changed = doc.snapshot();
+    let flip = false;
+    const key = variant ? "variant" : "plain";
+    row[`${key}Entities`] = expandPrefabs(snap).entities.length;
+    row[`${key}ColdMs`] = time(() => void expandPrefabs(snap));
+    row[`${key}CachedMs`] = time(() => void expandPrefabs(snap, { cache }));
+    row[`${key}AfterEditMs`] = time(() => {
+      flip = !flip;
+      expandPrefabs(flip ? changed : snap, { cache });
+    });
+  }
+  console.log(row);
 }
 
 // 実行中に作る（ADR 0082）：1 フレームに、駒（Entity 4 個）のインスタンスを 100 個作り、次のフレームで消す。
