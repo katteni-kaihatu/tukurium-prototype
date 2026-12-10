@@ -517,7 +517,7 @@ describe("バリアントの問題", () => {
 });
 
 describe("バリアントが関わる適用・戻すは、まだ断る", () => {
-  it("置いたバリアントのインスタンス・プレハブの中のバリアントのインスタンス・バリアントのいちばん上", () => {
+  it("バリアントのインスタンスを戻す・バリアントのいちばん上での適用と戻す", () => {
     const { snap, target, core, link } = fixture();
     const top = addVariant(snap, "hard", target, {
       prefabOverrides: { [core]: hpOverride(link, 300) },
@@ -538,10 +538,6 @@ describe("バリアントが関わる適用・戻すは、まだ断る", () => {
     );
     const before = structuredClone(snap);
     for (const id of ["a", "nested"]) {
-      expect(planApplyPrefabInstance(snap, id)).toEqual({
-        ok: false,
-        reason: "バリアントのインスタンスからの「プレハブに適用」は、まだできません",
-      });
       expect(planUnpackPrefabInstance(snap, id)).toEqual({
         ok: false,
         reason: "バリアントのインスタンスを「ふつうの Entity に戻す」ことは、まだできません",
@@ -772,5 +768,195 @@ describe("バリアントを作る・開いて直す", () => {
     doc.removePrefab(target);
     expect(doc.prefab(hard)).toBeDefined();
     expect(prefabProblems(doc.snapshot()).map((p) => p.kind)).toEqual(["missing"]);
+  });
+});
+
+describe("インスタンスで変えたことから、バリアントを作る（バリアントとして保存）", () => {
+  /** 展開した Entity を、名前で引ける形にする（足した Entity は ID が変わるので、ID では比べない） */
+  const shape = (doc: ProjectDoc, strip: (id: string) => string = (id) => id) =>
+    Object.fromEntries(
+      expandPrefabs(doc.snapshot())
+        .entities.filter((e) => e.output === OUT)
+        .map((e) => [
+          e.name,
+          {
+            parent: e.parent === null ? null : strip(e.parent),
+            states: JSON.parse(
+              JSON.stringify(e.states, (_k, v) => (typeof v === "string" ? strip(v) : v)),
+            ),
+          },
+        ]),
+    );
+
+  function changed() {
+    const f = fixture();
+    const { doc, target, core, link, tag, hard } = f;
+    const a = doc.addInstance({ output: OUT, prefab: target, position: [5, 0, 0] });
+    doc.renameEntity(a, "固い的");
+    doc.setField(`${a}/${core}`, link, "hp", 500);
+    doc.setField(a, BUILTIN.Mesh, "shape", "sphere");
+    doc.addState(a, tag, { label: "固い" });
+    const child = doc.addEntity({
+      output: OUT,
+      name: "飾り",
+      parent: `${a}/${core}`,
+      states: { [link]: { to: `${a}/${core}`, hp: 1 } },
+    });
+    doc.setInstanceSystems(a, [{ id: hard, enabled: true }]);
+    const out = doc.output(OUT);
+    if (!out) throw new Error("アウトプットがありません");
+    doc.updateOutput({ ...out, keep: [{ entity: `${a}/${core}`, koko: link, field: "to" }] });
+    return { ...f, a, child };
+  }
+
+  it("上書き・足した KokoState・足した Entity・System・「維持」がバリアントへ移り、見た目は変わらない", () => {
+    const { doc, target, core, link, tag, hard, a, child } = changed();
+    const before = shape(doc, (id) => (id === child ? "飾りのID" : id));
+    expect(doc.variantNameForInstance(a)).toBe("固い的");
+    const plan = doc.saveInstanceAsVariant(a, "固い的");
+    const variant = plan.variant;
+    if (!variant) throw new Error("バリアントがありません");
+    const moved = plan.moved[0]?.to ?? "";
+    expect(doc.prefab(variant.id)).toMatchObject({
+      name: "固い的",
+      root: variant.root,
+      systems: [{ id: hard, enabled: true }],
+      keep: [{ entity: `${variant.root}/${core}`, koko: link, field: "to" }],
+    });
+    expect(doc.folderOf(variant.id)).toBe(doc.folderOf(target));
+    // 元から来た Entity への上書きは、頭のないキーで、いちばん上の上書きに入る
+    const top = doc.prefabEntity(variant.root);
+    expect(top).toMatchObject({
+      instanceOf: { prefab: target },
+      states: { [tag]: { label: "固い" } },
+      prefabOverrides: {
+        [core]: { states: { [link]: { hp: 500 } } },
+        "": { states: { [BUILTIN.Mesh]: { shape: "sphere" } } },
+      },
+    });
+    expect(top?.states[T]).toBeUndefined();
+    // 足した Entity は、新しい ID でバリアントの中へ移り、元から来た親を「いちばん上の ID / ルートからの ID」で指す
+    expect(doc.prefabEntity(moved)).toMatchObject({
+      prefab: variant.id,
+      name: "飾り",
+      parent: `${variant.root}/${core}`,
+      states: { [link]: { to: `${variant.root}/${core}`, hp: 1 } },
+    });
+    expect(doc.entity(child)).toBeUndefined();
+    // インスタンスは、上書きのないバリアントのインスタンスになる。置き方と名前は残る
+    const self = doc.entity(a);
+    expect(self).toMatchObject({ name: "固い的", instanceOf: { prefab: variant.id } });
+    expect(self?.states[T]?.position).toEqual([5, 0, 0]);
+    expect(self?.prefabOverrides ?? {}).toEqual({});
+    expect(self?.instanceSystems ?? []).toEqual([]);
+    expect(getPrefabOverride(doc.snapshot(), a)).toBeUndefined();
+    expect(doc.output(OUT)?.keep).toEqual([]);
+    expect(prefabProblems(doc.snapshot())).toEqual([]);
+    expect(shape(doc, (id) => (id === `${a}/${moved}` ? "飾りのID" : id))).toEqual(before);
+    // 元のプレハブは変わらない
+    expect(doc.prefabEntities(target).find((e) => e.id === core)?.states[link]?.hp).toBe(100);
+  });
+
+  it("名前：重なるなら「<元の名前>のバリアント」。同じ場所の名前とバリアントのいちばん上は断る", () => {
+    const { doc, target, core, link } = fixture();
+    const a = doc.addInstance({ output: OUT, prefab: target });
+    doc.setField(`${a}/${core}`, link, "hp", 500);
+    // 名前を変えずに置いたインスタンスは、元と同じ名前
+    expect(doc.variantNameForInstance(a)).toBe("的のバリアント");
+    const before = doc.snapshot();
+    expect(doc.planSaveInstanceAsVariant(a, "的")).toEqual({
+      ok: false,
+      reason: "同じ場所に「的」という名前があります",
+    });
+    expect(doc.planSaveInstanceAsVariant(a, " ")).toMatchObject({ ok: false });
+    const hard = doc.createVariant(target, "固い的");
+    expect(doc.planSaveInstanceAsVariant(doc.prefab(hard)?.root ?? "", "別の的")).toMatchObject({
+      ok: false,
+    });
+    expect(doc.snapshot().entities).toEqual(before.entities);
+    // 確認中に作り直しても、同じ ID を使う
+    const first = doc.planSaveInstanceAsVariant(a, "強い的");
+    if (!first.ok) throw new Error(first.reason);
+    const again = doc.planSaveInstanceAsVariant(a, "強い的", { ids: first.plan.ids });
+    if (!again.ok) throw new Error(again.reason);
+    expect(again.plan.variant).toEqual(first.plan.variant);
+    expect(again.plan.after).toEqual(first.plan.after);
+  });
+
+  it("プレハブの中のインスタンスからも作れ、効いていない上書きはインスタンスに残る", () => {
+    const { doc, target, core, link, tag } = fixture();
+    const box = doc.addPrefab("箱");
+    const nested = doc.addInstance({ ownerPrefab: box, prefab: target });
+    doc.setField(`${nested}/${core}`, link, "hp", 700);
+    // プレハブ側にない KokoState への上書き（効いていない）を、制作データに直接足す
+    const snap = doc.snapshot();
+    const raw = snap.prefabEntities?.find((e) => e.id === nested);
+    if (!raw) throw new Error("インスタンスがありません");
+    raw.prefabOverrides = {
+      ...raw.prefabOverrides,
+      [core]: { states: { [link]: { hp: 700 }, [tag]: { label: "古い" } } },
+    };
+    doc.load(snap);
+    const plan = doc.saveInstanceAsVariant(nested, "箱の的");
+    const variant = plan.variant;
+    if (!variant) throw new Error("バリアントがありません");
+    expect(doc.prefabEntity(variant.root)?.prefabOverrides).toEqual({
+      [core]: { states: { [link]: { hp: 700 } } },
+    });
+    expect(doc.prefabEntity(nested)).toMatchObject({
+      prefab: box,
+      instanceOf: { prefab: variant.id },
+      prefabOverrides: { [core]: { states: { [tag]: { label: "古い" } } } },
+    });
+    const a = doc.addInstance({ output: OUT, prefab: box });
+    expect(
+      expandPrefabs(doc.snapshot()).entities.find((e) => e.id === `${a}/${nested}/${core}`)?.states[
+        link
+      ]?.hp,
+    ).toBe(700);
+  });
+
+  it("置いたバリアントのインスタンスからの「プレハブに適用」：バリアントのいちばん上の上書きへ移る", () => {
+    const { doc, target, core, link, tag } = fixture();
+    const hard = doc.createVariant(target, "固い的");
+    const top = doc.prefab(hard)?.root ?? "";
+    doc.setField(`${top}/${core}`, link, "hp", 300);
+    doc.addState(top, tag, { label: "固い" });
+    const deco = doc.addPrefabEntity({ prefab: hard, name: "飾り", states: { [link]: {} } });
+    const a = doc.addInstance({ output: OUT, prefab: hard });
+    doc.setField(`${a}/${core}`, link, "hp", 500);
+    doc.setField(a, BUILTIN.Mesh, "shape", "sphere");
+    doc.setField(a, tag, "label", "とても固い");
+    doc.setField(`${a}/${deco}`, link, "hp", 9);
+    const before = shape(doc);
+    doc.applyPrefabInstance(a);
+    expect(doc.prefabEntity(top)).toMatchObject({
+      // バリアントが自分で足した KokoState への上書きは、その値になる
+      states: { [tag]: { label: "とても固い" } },
+      prefabOverrides: {
+        [core]: { states: { [link]: { hp: 500 } } },
+        "": { states: { [BUILTIN.Mesh]: { shape: "sphere" } } },
+      },
+    });
+    // バリアントが自分で持つ Entity への変更は、その Entity に入る
+    expect(doc.prefabEntity(deco)?.states[link]?.hp).toBe(9);
+    expect(getPrefabOverride(doc.snapshot(), a)).toBeUndefined();
+    expect(getPrefabOverride(doc.snapshot(), `${a}/${core}`)).toBeUndefined();
+    expect(shape(doc)).toEqual(before);
+    // 元のプレハブは変わらない
+    expect(doc.prefabEntities(target).find((e) => e.id === core)?.states[link]?.hp).toBe(100);
+  });
+
+  it("ライブラリではない元でも、インスタンスのいちばん上の名前・置き方はバリアントへ移さない", () => {
+    const { doc, target } = fixture();
+    const a = doc.addInstance({ output: OUT, prefab: target, position: [1, 2, 3] });
+    doc.renameEntity(a, "名前を変えた的");
+    doc.setField(a, T, "scale", [7, 7, 7]);
+    const plan = doc.saveInstanceAsVariant(a, "名前を変えた的");
+    const top = doc.prefabEntity(plan.variant?.root ?? "");
+    expect(top?.name).toBe("名前を変えた的");
+    expect(top?.states).toEqual({});
+    expect(top?.prefabOverrides ?? {}).toEqual({});
+    expect(doc.entity(a)?.states[T]).toMatchObject({ position: [1, 2, 3], scale: [7, 7, 7] });
   });
 });

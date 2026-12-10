@@ -7,9 +7,12 @@ import styles from "./PrefabFromEntityAsk.module.css";
 import { useWorkspace } from "./store";
 import ui from "./ui.module.css";
 
-export type PrefabInstanceAction = "apply" | "unpack";
+export type PrefabInstanceAction = "apply" | "unpack" | "variant";
 
-/** インスタンスの変更を適用する前、またはつながりを切る前に、変更内容を見せる。 */
+/**
+ * インスタンスの変更を適用する前、またはつながりを切る前に、変更内容を見せる。
+ * 「バリアントとして保存」（ADR 0085）は、適用の確認に、名前の入力を足したもの。
+ */
 export function PrefabInstanceAsk({
   entityId,
   action,
@@ -28,6 +31,10 @@ export function PrefabInstanceAsk({
   const schemas = useWorkspace((s) => s.fieldSchemas);
   const canEdit = useCanEdit();
   const [error, setError] = useState<string | null>(null);
+  // バリアントの名前。初めの値は、インスタンスの名前（ほかのプレハブと重なるなら「<元の名前>のバリアント」）
+  const [variantName, setVariantName] = useState(() =>
+    action === "variant" ? project.variantNameForInstance(entityId) : "",
+  );
   // 確認中に共同編集で中身が変わっても、表示済みの ID を使い続ける。
   const ids = useRef<Record<string, string>>({});
   // biome-ignore lint/correctness/useExhaustiveDependencies: rev は制作データが変わった合図
@@ -36,10 +43,12 @@ export function PrefabInstanceAsk({
     const made =
       action === "apply"
         ? project.planApplyPrefabInstance(entityId, options)
-        : project.planUnpackPrefabInstance(entityId, options);
+        : action === "variant"
+          ? project.planSaveInstanceAsVariant(entityId, variantName, options)
+          : project.planUnpackPrefabInstance(entityId, options);
     if (made.ok) ids.current = { ...ids.current, ...made.plan.ids };
     return made;
-  }, [project, rev, schemas, entityId, action]);
+  }, [project, rev, schemas, entityId, action, variantName]);
 
   const box = useRef<HTMLDivElement>(null);
   const { container, style } = usePanelPopover(anchor, box, "start", 6);
@@ -55,7 +64,14 @@ export function PrefabInstanceAsk({
   }, [anchor, onClose]);
 
   const name = project.findEntity(entityId)?.name ?? "Entity";
-  const label = action === "apply" ? "プレハブに適用" : "ふつうの Entity に戻す";
+  const label =
+    action === "apply"
+      ? "プレハブに適用"
+      : action === "variant"
+        ? "バリアントとして保存"
+        : "ふつうの Entity に戻す";
+  /** インスタンスで変えたことを、プレハブへ移す形（適用・バリアントとして保存） */
+  const moving = action !== "unpack";
   const plan: PrefabInstancePlan | null = result.ok ? result.plan : null;
   const registry = project.registry();
   const fieldLabel = (koko: string, field: string) => {
@@ -72,7 +88,15 @@ export function PrefabInstanceAsk({
       setError(null);
       const options = { schemas, ids: ids.current };
       if (action === "apply") project.applyPrefabInstance(entityId, options);
-      else project.unpackPrefabInstance(entityId, options);
+      else if (action === "variant") {
+        const made = project.saveInstanceAsVariant(entityId, variantName, options).variant;
+        // 作ったバリアントを、リソースの詳細に出す
+        if (made)
+          useWorkspace.setState({
+            resourceDetail: { kind: "prefab", id: made.id },
+            resourceDetailOpen: true,
+          });
+      } else project.unpackPrefabInstance(entityId, options);
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -93,21 +117,38 @@ export function PrefabInstanceAsk({
       <b className={styles.title}>
         「{name}」を{label}
       </b>
+      {action === "variant" && (
+        <label className={ui.field}>
+          <span className={ui.label}>バリアントの名前</span>
+          <input
+            className={ui.input}
+            aria-label="バリアントの名前"
+            value={variantName}
+            onChange={(e) => setVariantName(e.target.value)}
+          />
+        </label>
+      )}
       {!plan ? (
         <p className={ui.error}>{result.ok ? "" : result.reason}</p>
       ) : (
         <>
           <p className={ui.muted}>
-            {action === "apply"
-              ? "このインスタンスで変えた所をプレハブに書き戻し、ほかのインスタンスにも反映します。適用した上書きは消えます。このインスタンスの名前・親・並び順・場所・向き・大きさは、そのままです。"
-              : "いまの中身を残して、このプレハブとのつながりを切ります。あとでプレハブを変えても反映されません。中にある別のプレハブのインスタンスは、そのまま残ります。"}
+            {action === "variant"
+              ? `「${plan.variant?.baseName ?? plan.prefabName}」を元にした新しいプレハブ（バリアント）を作り、このインスタンスで変えた所を移します。元のプレハブは変わりません。このインスタンスは、作ったバリアントのインスタンスになります。名前・親・並び順・場所・向き・大きさは、そのままです。`
+              : action === "apply"
+                ? "このインスタンスで変えた所をプレハブに書き戻し、ほかのインスタンスにも反映します。適用した上書きは消えます。このインスタンスの名前・親・並び順・場所・向き・大きさは、そのままです。"
+                : "いまの中身を残して、このプレハブとのつながりを切ります。あとでプレハブを変えても反映されません。中にある別のプレハブのインスタンスは、そのまま残ります。"}
           </p>
 
           <section className={styles.part} aria-label="変更する所">
             <h4 className={styles.heading}>変更する所（{plan.changes.length} か所）</h4>
             {plan.changes.length === 0 ? (
               <p className={ui.muted}>
-                {action === "apply" ? "適用する上書きはありません。" : "つながりを切ります。"}
+                {action === "variant"
+                  ? "移す上書きはありません。元と同じ中身のバリアントを作ります。"
+                  : action === "apply"
+                    ? "適用する上書きはありません。"
+                    : "つながりを切ります。"}
               </p>
             ) : (
               <ul className={styles.list}>
@@ -129,7 +170,7 @@ export function PrefabInstanceAsk({
                   <li key={moved.from}>
                     <span>{moved.name}</span>
                     <code className={styles.ids} title="いまの ID → 変更後の ID">
-                      {moved.from} → {action === "apply" ? moved.expanded : moved.to}
+                      {moved.from} → {moving ? moved.expanded : moved.to}
                     </code>
                   </li>
                 ))}

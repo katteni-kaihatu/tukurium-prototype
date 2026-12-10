@@ -15,8 +15,10 @@ import {
   expandPrefabs,
   type PrefabOwner,
   prefabProblems,
+  prefabTopStates,
   splitPrefabOverride,
 } from "./prefab";
+import { normalizeName, validateName } from "./resourcePath";
 import {
   type EntityBase,
   type EntityDef,
@@ -53,6 +55,8 @@ export interface PrefabInstancePlan {
   keepMoved: { from: KeepMark; to: KeepMark }[];
   warnings: string[];
   ids: Record<string, string>;
+  /** 「バリアントとして保存」で作るバリアント（ADR 0085）。ふつうの適用・戻すでは、ない */
+  variant?: { id: string; root: string; name: string; base: string; baseName: string };
   before: ProjectSnapshot;
   after: ProjectSnapshot;
 }
@@ -184,7 +188,17 @@ function remapEntity(
 function patchAt(entities: EntityBase[], root: string, path: string, patch: PrefabEntityOverride) {
   const [head, ...tail] = path.split("/");
   const e = entities.find((x) => x.id === (path ? head : root));
-  if (!e) throw new Error(`変更先の Entity がありません: ${path}`);
+  if (!e) {
+    // 適用先のいちばん上が、元のプレハブのインスタンス（バリアント。ADR 0085）で、元から来た Entity への変更：
+    // いちばん上の上書きに、頭のないキー（ルートからの ID）で持たせる
+    const top = entities.find((x) => x.id === root);
+    if (!top?.instanceOf) throw new Error(`変更先の Entity がありません: ${path}`);
+    top.prefabOverrides = {
+      ...top.prefabOverrides,
+      [path]: mergePatch(top.prefabOverrides?.[path], patch),
+    };
+    return;
+  }
   if (tail.length) {
     if (!e.instanceOf) throw new Error(`入れ子のインスタンスがありません: ${head}`);
     const key = tail.join("/");
@@ -241,12 +255,8 @@ function prepare(
         ? "バリアントから元のプレハブへの適用は、まだできません"
         : "バリアントと元のプレハブのつながりを切ることは、まだできません",
     );
-  if (ofVariant)
-    throw new Error(
-      apply
-        ? "バリアントのインスタンスからの「プレハブに適用」は、まだできません"
-        : "バリアントのインスタンスを「ふつうの Entity に戻す」ことは、まだできません",
-    );
+  if (ofVariant && !apply)
+    throw new Error("バリアントのインスタンスを「ふつうの Entity に戻す」ことは、まだできません");
   if (owner.kind === "output" && snap.outputs.find((o) => o.id === owner.id)?.kind === "library")
     throw new Error("ライブラリの中の Entity は変えられません");
   const view =
@@ -386,15 +396,20 @@ export function planApplyPrefabInstance(
   options: PrefabInstanceOptions = {},
 ): PrefabInstanceResult {
   try {
-    const { source, prefab, owner, view, inside, added, after, fresh, plan, refs } = prepare(
-      snap,
-      id,
-      options,
-      true,
-    );
+    const { source, prefab, definition, owner, view, inside, added, after, fresh, plan, refs } =
+      prepare(snap, id, options, true);
     const mappings = new Map<string, string>([[id, prefab.root]]);
+    // 適用先がバリアント（ADR 0085）のとき、元から来た Entity は、バリアントを開いたときと同じく
+    // 「いちばん上の ID / ルートからの ID」で指す（バリアントが自分で持つ Entity は、そのままの ID）
+    const ownIds = new Set(definition.map((e) => e.id));
+    const toVariant = definition.some((e) => e.id === prefab.root && e.instanceOf);
+    const baseStates = toVariant ? prefabTopStates(snap, prefab.id) : {};
     for (const e of view.entities)
-      if (e.id.startsWith(`${id}/`)) mappings.set(e.id, e.id.slice(id.length + 1));
+      if (e.id.startsWith(`${id}/`)) {
+        const rel = e.id.slice(id.length + 1);
+        const own = !toVariant || ownIds.has(rel.split("/")[0] ?? rel);
+        mappings.set(e.id, own ? rel : join(prefab.root, rel));
+      }
     for (const e of added) {
       const to = fresh(e.id);
       mappings.set(e.id, to);
@@ -494,8 +509,23 @@ export function planApplyPrefabInstance(
     }
     const root = targets.find((e) => e.id === prefab.root);
     if (!root) throw new Error("プレハブのいちばん上の Entity がありません");
+    // 元のプレハブだけから来る KokoState（バリアントのいちばん上が、自分で足したものは含めない）
+    const baseOnly = toVariant
+      ? prefabTopStates(snap, root.instanceOf?.prefab ?? "")
+      : ({} as States);
     const additions = copy(source.states);
     delete additions[BUILTIN.Transform];
+    if (toVariant) {
+      // 元から来た KokoState は、バリアントのいちばん上が自分で持たない。インスタンスが持つ値は、上書きとして移す
+      const ownedByVariant = (koko: string) =>
+        Object.hasOwn(root.states, koko) && !Object.hasOwn(baseOnly, koko);
+      for (const [koko, values] of Object.entries(additions)) {
+        if (!Object.hasOwn(baseStates, koko) || ownedByVariant(koko)) continue;
+        delete additions[koko];
+        if (Object.keys(values).length > 0)
+          patchAt(targets, prefab.root, "", { states: insideRefs({ [koko]: values }) });
+      }
+    }
     const changedAdditions = Object.keys(additions).filter(
       (koko) => Object.keys(additions[koko] ?? {}).length > 0 || !Object.hasOwn(root.states, koko),
     );
@@ -503,7 +533,20 @@ export function planApplyPrefabInstance(
     // 自前の KokoState と上書きが重なるときも、画面で見えている上書きが最後に勝つ。
     const rootOverrides = copy(changed.find(([path]) => path === "")?.[1].states ?? {});
     delete rootOverrides[BUILTIN.Transform];
+    // バリアントのいちばん上では、元から来た KokoState への上書きは、いちばん上の上書きに入っている（patchAt）
+    if (toVariant)
+      for (const koko of Object.keys(rootOverrides))
+        if (Object.hasOwn(baseOnly, koko)) delete rootOverrides[koko];
     root.states = mergeStates(root.states, insideRefs(rootOverrides));
+    if (toVariant) {
+      // バリアントが自分で足した KokoState への上書きは、その KokoState の値にする
+      const top = root.prefabOverrides?.[""];
+      for (const koko of Object.keys(rootOverrides)) delete top?.states?.[koko];
+      if (top?.states && Object.keys(top.states).length === 0) delete top.states;
+      if (top && Object.keys(top).length === 0) delete root.prefabOverrides?.[""];
+      if (root.prefabOverrides && Object.keys(root.prefabOverrides).length === 0)
+        delete root.prefabOverrides;
+    }
     for (const koko of changedAdditions)
       plan.changes.push({
         entity: id,
@@ -678,4 +721,91 @@ export function planUnpackPrefabInstance(
   } catch (e) {
     return { ok: false, reason: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** 「バリアントとして保存」の名前の初めの値：インスタンスの名前。ほかのプレハブと重なるなら「<元の名前>のバリアント」 */
+export function variantNameForInstance(snap: ProjectSnapshot, id: string): string {
+  const source = [...snap.entities, ...(snap.prefabEntities ?? [])].find((e) => e.id === id);
+  const base = snap.prefabs?.find((p) => p.id === source?.instanceOf?.prefab);
+  const taken = new Set((snap.prefabs ?? []).map((p) => normalizeName(p.name)));
+  const own = source?.name.trim() ?? "";
+  if (own && validateName(own) === null && !taken.has(normalizeName(own))) return own;
+  const fallback = `${base?.name ?? "プレハブ"}のバリアント`;
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? fallback : `${fallback} ${n}`;
+    if (!taken.has(normalizeName(name))) return name;
+  }
+}
+
+/**
+ * インスタンスで変えたことから、バリアントを作る（「バリアントとして保存」。ADR 0085）。
+ * 一つの計画で、(1) 元のプレハブの空のバリアントを作り、(2) インスタンスをバリアントにつなぎ替え、
+ * (3) インスタンスで変えたことを、バリアントへ適用する。インスタンスは、上書きのないバリアントのインスタンスになる。
+ * 名前の重なり（同じフォルダの中）は、実行する側（ProjectDoc）が確かめる。
+ */
+export function planSaveInstanceAsVariant(
+  snap: ProjectSnapshot,
+  id: string,
+  name: string,
+  options: PrefabInstanceOptions = {},
+): PrefabInstanceResult {
+  const all = [...snap.entities, ...(snap.prefabEntities ?? [])];
+  const source = all.find((e) => e.id === id);
+  if (!source?.instanceOf)
+    return { ok: false, reason: "インスタンスのいちばん上の Entity を選んでください" };
+  const base = snap.prefabs?.find((p) => p.id === source.instanceOf?.prefab);
+  if (!base || !snap.prefabEntities?.some((e) => e.id === base.root))
+    return { ok: false, reason: "プレハブがありません。中身を確かめてから操作してください" };
+  if ("prefab" in source && snap.prefabs?.find((p) => p.id === source.prefab)?.root === id)
+    return {
+      ok: false,
+      reason:
+        "バリアントのいちばん上からは、バリアントとして保存できません。元のプレハブの「バリアントを作る」で作ってください",
+    };
+  const finalName = name.trim();
+  if (validateName(finalName) !== null)
+    return { ok: false, reason: `名前「${finalName}」は使えません` };
+  const taken = new Set([...all.map((e) => e.id), ...(snap.prefabs ?? []).map((p) => p.id)]);
+  const pick = (key: string, prefix: string) => {
+    const next = options.ids?.[key] ?? newId(prefix);
+    if (taken.has(next) || !next || next.includes("/")) return undefined;
+    taken.add(next);
+    return next;
+  };
+  const variant = pick("variant:prefab", "pf");
+  const root = pick("variant:root", "ent");
+  if (!variant || !root)
+    return { ok: false, reason: "確認中の新しい ID が使われました。確認を開き直してください" };
+  // (1) 空のバリアントを作り、(2) インスタンスをつなぎ替えた制作データ。上書きのキーは同じなので、見た目は変わらない
+  const linked = copy(snap);
+  linked.prefabs = [
+    ...(linked.prefabs ?? []),
+    { id: variant, name: finalName, root, systems: [], keep: [] },
+  ];
+  linked.prefabEntities = [
+    ...(linked.prefabEntities ?? []),
+    {
+      id: root,
+      name: finalName,
+      parent: null,
+      prefab: variant,
+      order: 0,
+      states: {},
+      instanceOf: { prefab: base.id },
+    },
+  ];
+  const self = [...linked.entities, ...linked.prefabEntities].find((e) => e.id === id);
+  if (self) self.instanceOf = { ...self.instanceOf, prefab: variant };
+  // (3) バリアントへ適用する
+  const result = planApplyPrefabInstance(linked, id, options);
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    plan: {
+      ...result.plan,
+      before: snap,
+      ids: { ...result.plan.ids, "variant:prefab": variant, "variant:root": root },
+      variant: { id: variant, root, name: finalName, base: base.id, baseName: base.name },
+    },
+  };
 }

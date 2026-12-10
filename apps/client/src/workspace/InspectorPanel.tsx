@@ -1533,6 +1533,24 @@ function EntityProperties({ id }: { id: EntityId }) {
                     >
                       プレハブに適用
                     </button>
+                    {!variantTop && (
+                      <button
+                        type="button"
+                        className={ui.btn}
+                        disabled={!editing}
+                        title="このインスタンスで変えた所から、元のプレハブを変えずに、新しいプレハブ（バリアント）を作る"
+                        aria-haspopup="dialog"
+                        aria-expanded={instanceAsk?.id === id && instanceAsk.action === "variant"}
+                        onClick={(event) => {
+                          setAsk(null);
+                          setDupAnchor(null);
+                          setSystemAnchor(null);
+                          setInstanceAsk({ id, action: "variant", anchor: event.currentTarget });
+                        }}
+                      >
+                        バリアントとして保存
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={ui.btn}

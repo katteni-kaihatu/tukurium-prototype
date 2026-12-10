@@ -37,7 +37,9 @@ import {
   type PrefabInstancePlan,
   type PrefabInstanceResult,
   planApplyPrefabInstance,
+  planSaveInstanceAsVariant,
   planUnpackPrefabInstance,
+  variantNameForInstance,
 } from "./prefabInstance";
 import { prefabUsePath } from "./prefabNesting";
 import { normalizeName, validateName } from "./resourcePath";
@@ -1300,7 +1302,7 @@ export class ProjectDoc {
   createVariant(base: string, name?: string): string {
     const source = this.prefab(base);
     if (!source) throw new Error(`プレハブがありません: ${base}`);
-    const folder = isPackageResourceId(base) ? null : this.folderOf(base);
+    const folder = this.variantFolder(base);
     const id = newId("pf");
     const root = newId("ent");
     const given = name?.trim();
@@ -1520,6 +1522,54 @@ export class ProjectDoc {
     if (!result.ok) throw new Error(result.reason);
     this.applyPrefabPlan(result.plan);
     return result.plan;
+  }
+
+  /**
+   * インスタンスで変えたことから、バリアントを作る前に、何が変わるかを確かめる（ADR 0085）。
+   * バリアントは、元のプレハブと同じフォルダに作る（ライブラリのプレハブなら、いちばん上）。
+   */
+  planSaveInstanceAsVariant(
+    id: EntityId,
+    name: string,
+    options: PrefabInstanceOptions = {},
+  ): PrefabInstanceResult {
+    const result = planSaveInstanceAsVariant(this.snapshotWithPackages(options.schemas), id, name, {
+      ...options,
+      schemas: this.prefabFieldSchemas(options.schemas),
+      kokostates: options.kokostates ?? this.packageDefs,
+    });
+    if (!result.ok || !result.plan.variant) return result;
+    if (
+      this.siblingNameTaken(result.plan.variant.name, this.variantFolder(result.plan.variant.base))
+    )
+      return { ok: false, reason: `同じ場所に「${result.plan.variant.name}」という名前があります` };
+    return result;
+  }
+
+  /** 作る・つなぎ替える・適用するを、一つの transaction で行う。作ったバリアントの ID は、計画の variant にある */
+  saveInstanceAsVariant(
+    id: EntityId,
+    name: string,
+    options: PrefabInstanceOptions = {},
+  ): PrefabInstancePlan {
+    const result = this.planSaveInstanceAsVariant(id, name, options);
+    if (!result.ok) throw new Error(result.reason);
+    const variant = result.plan.variant;
+    this.transact(() => {
+      this.applyPrefabPlan(result.plan);
+      const folder = variant ? this.variantFolder(variant.base) : null;
+      if (variant && folder) this.placementMap.set(variant.id, folder);
+    });
+    return result.plan;
+  }
+
+  /** 「バリアントとして保存」の名前の初めの値 */
+  variantNameForInstance(id: EntityId): string {
+    return variantNameForInstance(this.snapshotWithPackages(), id);
+  }
+
+  private variantFolder(base: string): string | null {
+    return isPackageResourceId(base) ? null : this.folderOf(base);
   }
 
   /** 選んだ一段だけを普通の Entity に戻す。中のインスタンスは残す。 */
