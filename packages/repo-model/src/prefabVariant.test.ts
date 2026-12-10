@@ -8,9 +8,20 @@ import {
   getPrefabOverride,
   PrefabExpansionCache,
   prefabProblems,
+  prefabSourceStates,
+  variantBaseOf,
+  variantsOf,
 } from "./prefab";
 import { planApplyPrefabInstance, planUnpackPrefabInstance } from "./prefabInstance";
 import { prefabUsePath } from "./prefabNesting";
+import {
+  newParamName,
+  paramEntityId,
+  paramEntityPath,
+  prefabParamProblems,
+  prefabParamResolver,
+} from "./prefabParams";
+import { prefabTypeInfo } from "./prefabTypes";
 import { ProjectDoc } from "./projectDoc";
 import { emptyProject } from "./samples";
 import type { EntityDef, PrefabEntityDef, PrefabEntityOverride, ProjectSnapshot } from "./schema";
@@ -549,5 +560,217 @@ describe("バリアントが関わる適用・戻すは、まだ断る", () => {
     place(snap, "b", target, { prefabOverrides: { [core]: hpOverride(link, 7) } });
     expect(planApplyPrefabInstance(snap, "b").ok).toBe(true);
     expect(planUnpackPrefabInstance(snap, "b").ok).toBe(true);
+  });
+});
+
+describe("バリアントを作る・開いて直す", () => {
+  it("createVariant：元と同じフォルダに、Transform を持たない、いちばん上だけのプレハブを作る", () => {
+    const { doc, target, core, link } = fixture();
+    const folder = doc.addFolder("部品", null);
+    doc.moveResource(target, folder);
+    const first = doc.createVariant(target);
+    const second = doc.createVariant(target);
+    const named = doc.createVariant(target, "固い的");
+    expect(doc.prefab(first)?.name).toBe("的のバリアント");
+    expect(doc.prefab(second)?.name).toBe("的のバリアント 2");
+    expect(doc.prefab(named)?.name).toBe("固い的");
+    expect(doc.folderOf(first)).toBe(folder);
+    const top = doc.prefab(first)?.root ?? "";
+    expect(doc.prefabEntities(first)).toEqual([
+      expect.objectContaining({
+        id: top,
+        name: "的のバリアント",
+        parent: null,
+        states: {},
+        instanceOf: { prefab: target },
+      }),
+    ]);
+    // 同じ場所の名前とは重ねられない
+    expect(() => doc.createVariant(target, "固い的")).toThrow();
+    expect(() => doc.createVariant("nai")).toThrow();
+    // バリアントから、さらにバリアントを作れる
+    const red = doc.createVariant(named, "赤い的");
+    doc.setField(`${doc.prefab(named)?.root}/${core}`, link, "hp", 300);
+    const snap = doc.snapshot();
+    place(snap, "a", red);
+    expect(expandPrefabs(snap).entities.find((e) => e.id === `a/${core}`)?.states[link]?.hp).toBe(
+      300,
+    );
+  });
+
+  it("開いて直す：元から来たフィールドを変えると、いちばん上の上書きに入り、一つずつ戻せる", () => {
+    const { doc, target, core, link } = fixture();
+    const hard = doc.createVariant(target, "固い的");
+    const top = doc.prefab(hard)?.root ?? "";
+    doc.setField(`${top}/${core}`, link, "hp", 300);
+    doc.setField(top, BUILTIN.Mesh, "shape", "sphere");
+    expect(doc.prefabEntity(top)?.prefabOverrides).toEqual({
+      [core]: { states: { [link]: { hp: 300 } } },
+      "": { states: { [BUILTIN.Mesh]: { shape: "sphere" } } },
+    });
+    expect(getPrefabOverride(doc.snapshot(), `${top}/${core}`)).toEqual({
+      states: { [link]: { hp: 300 } },
+    });
+    // 元から来た Entity と KokoState は、消せない
+    expect(() => doc.removeEntity(`${top}/${core}`)).toThrow();
+    expect(() => doc.removeState(top, BUILTIN.Mesh)).toThrow();
+    doc.revertPrefabField(`${top}/${core}`, link, "hp");
+    doc.revertPrefabField(top, BUILTIN.Mesh, "shape");
+    expect(getPrefabOverride(doc.snapshot(), top)).toBeUndefined();
+    expect(getPrefabOverride(doc.snapshot(), `${top}/${core}`)).toBeUndefined();
+  });
+
+  it("いちばん上の Transform は、バリアントでは上書きに数え、一つずつ戻せる", () => {
+    const { doc, target } = fixture();
+    const hard = doc.createVariant(target, "固い的");
+    const top = doc.prefab(hard)?.root ?? "";
+    const scaleOf = () =>
+      expandPrefabForEdit(doc.snapshot(), hard)?.entities.find((e) => e.id === top)?.states[T]
+        ?.scale;
+    expect(scaleOf()).toEqual([2, 2, 2]);
+    doc.setField(top, T, "scale", [3, 3, 3]);
+    expect(doc.prefabEntity(top)?.states).toEqual({ [T]: { scale: [3, 3, 3] } });
+    expect(scaleOf()).toEqual([3, 3, 3]);
+    expect(getPrefabOverride(doc.snapshot(), top)).toEqual({
+      states: { [T]: { scale: [3, 3, 3] } },
+    });
+    // 元と同じ値にすると、上書きではなくなる
+    doc.setField(top, T, "scale", [2, 2, 2]);
+    expect(getPrefabOverride(doc.snapshot(), top)).toBeUndefined();
+    doc.setField(top, T, "scale", [4, 4, 4]);
+    doc.revertPrefabField(top, T, "scale");
+    expect(getPrefabOverride(doc.snapshot(), top)).toBeUndefined();
+    expect(scaleOf()).toEqual([2, 2, 2]);
+  });
+
+  it("置いたインスタンス・入れ子のインスタンスの Transform は、今までどおり上書きに数えない", () => {
+    const { doc, target } = fixture();
+    const hard = doc.createVariant(target, "固い的");
+    const placed = doc.addInstance({ output: OUT, prefab: hard });
+    doc.setField(placed, T, "scale", [9, 9, 9]);
+    expect(getPrefabOverride(doc.snapshot(), placed)).toBeUndefined();
+    const box = doc.addPrefab("箱");
+    const nested = doc.addInstance({ ownerPrefab: box, prefab: hard });
+    doc.setField(nested, T, "scale", [9, 9, 9]);
+    expect(getPrefabOverride(doc.snapshot(), nested)).toBeUndefined();
+    expect(doc.prefabEntity(nested)?.states[T]?.scale).toEqual([9, 9, 9]);
+  });
+
+  it("バリアントを置くと、展開したいちばん上から、向きと大きさを写す", () => {
+    const { doc, target } = fixture();
+    const plain = doc.createVariant(target, "そのまま");
+    const big = doc.createVariant(target, "大きい");
+    doc.setField(doc.prefab(big)?.root ?? "", T, "scale", [3, 3, 3]);
+    const a = doc.addInstance({ output: OUT, prefab: plain, position: [1, 2, 3] });
+    const b = doc.addInstance({ output: OUT, prefab: big });
+    expect(doc.entity(a)?.states[T]).toEqual({
+      position: [1, 2, 3],
+      rotation: [0, 0, 0],
+      scale: [2, 2, 2],
+    });
+    expect(doc.entity(b)?.states[T]?.scale).toEqual([3, 3, 3]);
+  });
+
+  it("バリアントのインスタンスのいちばん上：元から来た・バリアントで足した・インスタンスで足した KokoState を見分ける", () => {
+    const { doc, target, link, tag } = fixture();
+    const hard = doc.createVariant(target, "固い的");
+    const top = doc.prefab(hard)?.root ?? "";
+    doc.addState(top, tag, { label: "固い" });
+    const a = doc.addInstance({ output: OUT, prefab: hard });
+    expect(Object.keys(prefabSourceStates(doc.snapshot(), a) ?? {}).sort()).toEqual(
+      [T, BUILTIN.Mesh, tag].sort(),
+    );
+    // 置いただけでは、変えた所はない
+    expect(getPrefabOverride(doc.snapshot(), a)).toBeUndefined();
+    doc.addState(a, link, { hp: 1 });
+    expect(prefabSourceStates(doc.snapshot(), a)?.[link]).toBeUndefined();
+    // 元から来た KokoState と、バリアントで足した KokoState は、インスタンスでは外せない
+    expect(() => doc.removeState(a, BUILTIN.Mesh)).toThrow();
+    expect(() => doc.removeState(a, tag)).toThrow();
+    expect(() => doc.removeState(a, link)).not.toThrow();
+    doc.setField(a, tag, "label", "置いた");
+    expect(getPrefabOverride(doc.snapshot(), a)).toEqual({
+      states: { [tag]: { label: "置いた" } },
+    });
+  });
+
+  it("パラメータ：元から来た Entity は、ルートからの ID で指し、元のパラメータを受け継ぐ", () => {
+    const { doc, target, core, link } = fixture();
+    const base = doc.prefab(target);
+    if (!base) throw new Error("プレハブがありません");
+    doc.updatePrefab({
+      ...base,
+      params: {
+        p1: { name: "Hp", entity: core, koko: link, field: "hp", required: true, order: 0 },
+      },
+    });
+    const hard = doc.createVariant(target, "固い的");
+    const def = doc.prefab(hard);
+    if (!def) throw new Error("プレハブがありません");
+    const deco = doc.addPrefabEntity({ prefab: hard, name: "飾り", states: { [link]: {} } });
+    const snap = doc.snapshot();
+    // 開いたときの ID と、保存する ID の行き来
+    expect(paramEntityPath(def, def.root)).toBe("");
+    expect(paramEntityPath(def, `${def.root}/${core}`)).toBe(core);
+    expect(paramEntityPath(def, deco)).toBe(deco);
+    expect(paramEntityId(def, "", snap)).toBe(def.root);
+    expect(paramEntityId(def, core, snap)).toBe(`${def.root}/${core}`);
+    expect(paramEntityId(def, deco, snap)).toBe(deco);
+    expect(paramEntityId(base, core, snap)).toBe(core);
+    // 受け継いだパラメータも、バリアントを開いた Entity で引ける
+    const defs = new Map(
+      doc
+        .registry()
+        .all()
+        .map((k) => [k.id, k]),
+    );
+    const resolve = prefabParamResolver(snap, defs, hard);
+    expect(resolve({ entity: core, koko: link, field: "hp" })).toMatchObject({
+      entityId: `${def.root}/${core}`,
+      value: 100,
+    });
+    expect(resolve({ entity: deco, koko: link, field: "hp" })?.entityId).toBe(deco);
+    expect(prefabTypeInfo(snap, defs, hard)?.params.map((p) => [p.name, p.owner])).toEqual([
+      ["Hp", target],
+    ]);
+    // 元と同じ名前は、初めの名前に選ばない
+    expect(newParamName(def, "Hp", ["Hp"])).toBe("Hp2");
+    // バリアントは、必須のパラメータを受け継ぐだけなので、足りないとは見なさない
+    expect(prefabParamProblems(snap, defs)).toEqual([]);
+  });
+
+  it("「維持」の印：元の印は受け継ぎ、バリアントでも、元から来たフィールドに付けられる", () => {
+    const { doc, target, core, link } = fixture();
+    const hard = doc.createVariant(target, "固い的");
+    const def = doc.prefab(hard);
+    if (!def) throw new Error("プレハブがありません");
+    // 開いたときは、元の印が「いちばん上の ID / ルートからの ID」で見える（画面は、これを固定で出す）
+    expect(expandPrefabForEdit(doc.snapshot(), hard)?.outputs[0]?.keep).toEqual([
+      { entity: `${def.root}/${core}`, koko: link, field: "hp" },
+    ]);
+    doc.updatePrefab({
+      ...def,
+      keep: [{ entity: `${def.root}/${core}`, koko: link, field: "to" }],
+    });
+    const a = doc.addInstance({ output: OUT, prefab: hard });
+    const keep = expandPrefabs(doc.snapshot()).outputs.find((o) => o.id === OUT)?.keep ?? [];
+    expect(keep).toEqual(
+      expect.arrayContaining([
+        { entity: `${a}/${core}`, koko: link, field: "hp" },
+        { entity: `${a}/${core}`, koko: link, field: "to" },
+      ]),
+    );
+  });
+
+  it("元を消すと、バリアントは残り、数えられる", () => {
+    const { doc, target } = fixture();
+    const hard = doc.createVariant(target, "固い的");
+    doc.createVariant(hard, "赤い的");
+    expect(variantsOf(doc.snapshot(), target).map((p) => p.name)).toEqual(["固い的"]);
+    expect(variantBaseOf(doc.snapshot(), hard)).toBe(target);
+    expect(variantBaseOf(doc.snapshot(), target)).toBeUndefined();
+    doc.removePrefab(target);
+    expect(doc.prefab(hard)).toBeDefined();
+    expect(prefabProblems(doc.snapshot()).map((p) => p.kind)).toEqual(["missing"]);
   });
 });

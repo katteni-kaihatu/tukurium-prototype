@@ -24,6 +24,7 @@ import {
   type ExpandedEntity,
   expandPrefabForEdit,
   expandPrefabs,
+  prefabRootTransform,
 } from "./prefab";
 import {
   type PrefabFromEntityOptions,
@@ -1119,6 +1120,22 @@ export class ProjectDoc {
   }
   private setFieldNow(id: EntityId, koko: KokoStateId, field: string, value: FieldValue): void {
     const target = this.overrideTarget(id);
+    if (target && target.path === "" && koko === TRANSFORM && this.isPrefabRoot(id)) {
+      // バリアントのいちばん上の Transform は、変えたフィールドだけを持つ（ADR 0085）。
+      // 持たないフィールドは、元のプレハブの値が見える。元と同じ値に戻したら、持たない
+      const states = this.statesOf(id);
+      let values = states.get(koko);
+      if (equalValues(value, target.base.states[koko]?.[field])) {
+        values?.delete(field);
+        return;
+      }
+      if (!values) {
+        values = valueMap({});
+        states.set(koko, values);
+      }
+      values.set(field, encodeValue(value));
+      return;
+    }
     if (target && !(target.path === "" && koko === TRANSFORM)) {
       if (!Object.hasOwn(target.entity.states, koko))
         throw new Error(`Entity ${id} は ${koko} を持っていません`);
@@ -1149,7 +1166,11 @@ export class ProjectDoc {
       this.overrideStore(target).delete(overrideKey(target.path, "states", koko, field));
       if (target.base.states[koko])
         this.overrideStore(target).delete(overrideKey(target.path, "addedStates", koko, field));
-      if (target.path === "" && koko !== TRANSFORM && target.base.states[koko])
+      if (
+        target.path === "" &&
+        (koko !== TRANSFORM || this.isPrefabRoot(id)) &&
+        target.base.states[koko]
+      )
         this.statesOf(id).get(koko)?.delete(field);
     });
   }
@@ -1272,6 +1293,40 @@ export class ProjectDoc {
     return id;
   }
   /**
+   * バリアントを作る（ADR 0085）：いちばん上の Entity が、元のプレハブのインスタンスになっているプレハブ。
+   * 作ったときは、元と同じ中身。Transform も持たない（元のものが見える）。フォルダは、元と同じ所
+   * （ライブラリのプレハブから作ったら、いちばん上）。名前を省くと「<元の名前>のバリアント」。
+   */
+  createVariant(base: string, name?: string): string {
+    const source = this.prefab(base);
+    if (!source) throw new Error(`プレハブがありません: ${base}`);
+    const folder = isPackageResourceId(base) ? null : this.folderOf(base);
+    const id = newId("pf");
+    const root = newId("ent");
+    const given = name?.trim();
+    const finalName = given || this.freeName(`${source.name}のバリアント`, folder);
+    if (validateName(finalName)) throw new Error(`名前「${finalName}」は使えません`);
+    if (this.siblingNameTaken(finalName, folder))
+      throw new Error(`同じ場所に「${finalName}」という名前があります`);
+    this.transact(() => {
+      this.prefabMap.set(id, { id, name: finalName, root, systems: [], keep: [] });
+      this.prefabEntityMap.set(
+        root,
+        entityNode({
+          id: root,
+          name: finalName,
+          parent: null,
+          prefab: id,
+          order: 0,
+          states: {},
+          instanceOf: { prefab: base },
+        }),
+      );
+      if (folder) this.placementMap.set(id, folder);
+    });
+    return id;
+  }
+  /**
    * 名前を変える。インスタンスは ID で結び付いているので、切れない。
    * いちばん上の Entity の名前が、変える前のプレハブの名前と同じなら、新しい名前に合わせる
    * （作ってすぐ名前を付けたプレハブを開いたとき、Hierarchy に、作ったときの名前が残らないように）。
@@ -1389,8 +1444,11 @@ export class ProjectDoc {
   ): EntityId {
     const prefab = this.prefab(init.prefab);
     if (!prefab) throw new Error(`プレハブがありません: ${init.prefab}`);
-    const root = this.prefabEntity(prefab.root);
-    const transform: KokoStateValues = { ...root?.states[TRANSFORM] };
+    // 向きと大きさは、展開したいちばん上から写す（バリアントは Transform を持たないことがある。ADR 0085）
+    const transform: KokoStateValues = prefabRootTransform(
+      this.snapshotWithPackages(),
+      init.prefab,
+    );
     if (init.position) transform.position = [...init.position];
     else if (init.ownerPrefab !== undefined) transform.position = [0, 0, 0];
     const entity = {
@@ -2011,9 +2069,14 @@ export class ProjectDoc {
     const clear = <T extends EntityBase>(e: T): T => {
       if (e.id !== head) return e;
       const { prefabOverrides: _overrides, instanceSystems: _systems, ...rest } = e;
+      // 置いたインスタンスの Transform は、置き方なので残す。バリアントのいちばん上の Transform は、
+      // 上書きなので外す（元のプレハブの値が見える）
       return {
         ...rest,
-        states: e.states[TRANSFORM] ? { [TRANSFORM]: e.states[TRANSFORM] } : {},
+        states:
+          e.states[TRANSFORM] && !this.isPrefabRoot(head)
+            ? { [TRANSFORM]: e.states[TRANSFORM] }
+            : {},
       } as T;
     };
     const base = this.expandedPeers(id, {

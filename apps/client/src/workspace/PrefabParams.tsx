@@ -8,6 +8,7 @@ import {
   paramEntityPath,
   prefabParamList,
   prefabParamResolver,
+  prefabTypeInfo,
 } from "@tukurium/repo-model";
 import { useState } from "react";
 import { FieldInput } from "./FieldInput";
@@ -37,18 +38,27 @@ function useDefs(): Map<string, KokoStateDef> {
   );
 }
 
-/** パラメータを一つ足す（名前は、初めはフィールドの名前。重なるなら数字を付ける） */
+/**
+ * パラメータを一つ足す（名前は、初めはフィールドの名前。重なるなら数字を付ける）。
+ * taken は、元のプレハブから受け継いだパラメータの名前（バリアントでは、同じ名前を使えない）
+ */
 function withParam(
   prefab: PrefabDef,
   target: Pick<PrefabParam, "entity" | "koko" | "field">,
   name: string,
+  taken: readonly string[] = [],
 ) {
   const order = Math.max(-1, ...Object.values(prefab.params ?? {}).map((p) => p.order)) + 1;
   return {
     ...prefab,
     params: {
       ...prefab.params,
-      [newParamId()]: { ...target, name: newParamName(prefab, name), required: false, order },
+      [newParamId()]: {
+        ...target,
+        name: newParamName(prefab, name, taken),
+        required: false,
+        order,
+      },
     },
   };
 }
@@ -68,10 +78,18 @@ export function PrefabParamsSection({ id, canChange }: { id: string; canChange: 
   const [entity, setEntity] = useState("");
   const [koko, setKoko] = useState("");
   const [field, setField] = useState("");
+  const [error, setError] = useState<string | null>(null);
   if (!prefab) return null;
   const snapshot = project.snapshotWithPackages(useWorkspace.getState().fieldSchemas);
   const resolve = prefabParamResolver(snapshot, defs, id);
   const list = prefabParamList(prefab);
+  // バリアント（ADR 0085）：元のプレハブから受け継いだパラメータ。名前・必須は、ここでは変えられない
+  const inherited = (prefabTypeInfo(snapshot, defs, id)?.params ?? []).filter(
+    (p) => p.owner !== id,
+  );
+  const inheritedNames = inherited.map((p) => p.name);
+  const ownerName = (owner: string) =>
+    snapshot.prefabs?.find((x) => x.id === owner)?.name ?? "（消えたプレハブ）";
   const entities = expandPrefabForEdit(snapshot, id)?.entities ?? [];
   const chosen = entities.find((e) => e.id === entity);
   const kokos = Object.keys(chosen?.states ?? {}).flatMap((k) => defs.get(k) ?? []);
@@ -81,6 +99,11 @@ export function PrefabParamsSection({ id, canChange }: { id: string; canChange: 
     const current = prefab.params?.[pid];
     if (!current) return;
     const next = { ...current, ...patch };
+    if (patch.name !== undefined && inheritedNames.includes(patch.name)) {
+      setError(`「${patch.name}」は、元のプレハブのパラメータと同じ名前なので、使えません`);
+      return;
+    }
+    setError(null);
     if (next.description === "") delete next.description;
     project.updatePrefab({ ...prefab, params: { ...prefab.params, [pid]: next } });
   };
@@ -88,21 +111,64 @@ export function PrefabParamsSection({ id, canChange }: { id: string; canChange: 
     const f = fields.find((x) => x.id === field);
     if (!chosen || !f) return;
     project.updatePrefab(
-      withParam(prefab, { entity: paramEntityPath(prefab, chosen.id), koko, field }, f.name),
+      withParam(
+        prefab,
+        { entity: paramEntityPath(prefab, chosen.id), koko, field },
+        f.name,
+        inheritedNames,
+      ),
     );
+    setError(null);
     setField("");
   };
   return (
     <div className={ui.section}>
       <div className={ui.sectionHead}>
         <h3 className={ui.sectionTitle}>プレハブの設定</h3>
-        <span className={ui.badge}>パラメータ {list.length}</span>
+        <span className={ui.badge}>パラメータ {inherited.length + list.length}</span>
       </div>
       <p className={ui.muted}>
         外から受け取る値（パラメータ）。スクリプトから作るときに渡せるのは、ここに並べたフィールドだけです。
         置いたインスタンスでは、Inspector の「プレハブの設定」で値を変えます。
       </p>
-      {list.length === 0 && <p className={ui.empty}>パラメータがありません</p>}
+      {inherited.length + list.length === 0 && <p className={ui.empty}>パラメータがありません</p>}
+      {inherited.length > 0 && (
+        <ul className={styles.params} aria-label="元のプレハブから受け継いだパラメータ">
+          {inherited.map((p) => {
+            const target = resolve(p);
+            return (
+              <li key={`${p.owner}:${p.name}`} className={styles.param}>
+                <div className={styles.paramHead}>
+                  <input
+                    className={ui.input}
+                    aria-label="パラメータの名前"
+                    value={p.name}
+                    readOnly
+                    disabled
+                  />
+                  <label className={styles.required}>
+                    <input type="checkbox" checked={p.required} disabled readOnly />
+                    必須
+                  </label>
+                  <span
+                    className={ui.badge}
+                    title={`プレハブ「${ownerName(p.owner)}」から受け継いだパラメータ。名前と必須は、元のプレハブで変えます`}
+                  >
+                    元
+                  </span>
+                </div>
+                <p className={target ? ui.muted : ui.error}>
+                  {target
+                    ? `${target.entityName} › ${target.koko.name}.${target.field.name}（${target.field.type}）`
+                    : "指すフィールドがありません（Entity・KokoState・フィールドのどれかが消えています）"}
+                </p>
+                {p.description && <p className={ui.muted}>{p.description}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {error && <p className={ui.error}>{error}</p>}
       <ul className={styles.params} aria-label="パラメータ">
         {list.map((p) => {
           const target = resolve(p);
@@ -239,12 +305,22 @@ export function ParamToggle(props: {
 }) {
   const project = useProject();
   useWorkspace((s) => s.rev);
+  const defs = useDefs();
   const prefab = project.prefab(props.prefab);
   if (!prefab) return null;
   const path = paramEntityPath(prefab, props.entity);
   const found = prefabParamList(prefab).find(
     (p) => p.entity === path && p.koko === props.koko && p.field === props.field,
   );
+  // バリアント（ADR 0085）：元のプレハブから受け継いだパラメータは、ここでは変えられない
+  const inherited = (
+    prefabTypeInfo(project.snapshotWithPackages(), defs, props.prefab)?.params ?? []
+  ).filter((p) => p.owner !== props.prefab);
+  const fromBase = inherited.find(
+    (p) => p.entity === path && p.koko === props.koko && p.field === props.field,
+  );
+  // 受け継いだパラメータの印は、ParamBadge が出す
+  if (fromBase && !found) return null;
   return (
     <button
       type="button"
@@ -265,6 +341,7 @@ export function ParamToggle(props: {
                 prefab,
                 { entity: path, koko: props.koko, field: props.field },
                 props.fieldName,
+                inherited.map((p) => p.name),
               ),
         )
       }
@@ -278,12 +355,11 @@ export function ParamToggle(props: {
 export function ParamBadge(props: { prefab: string; path: string; koko: string; field: string }) {
   const project = useProject();
   useWorkspace((s) => s.rev);
-  const prefab = project.prefab(props.prefab);
-  const found =
-    prefab &&
-    prefabParamList(prefab).find(
-      (p) => p.entity === props.path && p.koko === props.koko && p.field === props.field,
-    );
+  const defs = useDefs();
+  // 元のプレハブから受け継いだパラメータも出す（バリアント。ADR 0085）
+  const found = (
+    prefabTypeInfo(project.snapshotWithPackages(), defs, props.prefab)?.params ?? []
+  ).find((p) => p.entity === props.path && p.koko === props.koko && p.field === props.field);
   if (!found) return null;
   return (
     <span
@@ -303,7 +379,7 @@ export function InstanceParamsSection(props: {
   /** 展開した Entity の値を引く */
   statesOf: (entityId: string) => Record<string, Record<string, unknown>> | undefined;
   /** その値を、インスタンスで決めているか */
-  isSet: (p: PrefabParam) => boolean;
+  isSet: (p: Pick<PrefabParam, "entity" | "koko" | "field">) => boolean;
   choices: Parameters<typeof FieldInput>[0]["choices"];
   disabled: boolean;
   onChange: (entityId: string, koko: string, field: string, value: FieldValue) => void;
@@ -311,8 +387,10 @@ export function InstanceParamsSection(props: {
   const project = useProject();
   useWorkspace((s) => s.rev);
   const defs = useDefs();
-  const prefab = project.prefab(props.prefab);
-  const list = prefab ? prefabParamList(prefab) : [];
+  // 元のプレハブから受け継いだパラメータも出す（バリアントのインスタンス。ADR 0085）
+  const list = (
+    prefabTypeInfo(project.snapshotWithPackages(), defs, props.prefab)?.params ?? []
+  ).map((p) => ({ ...p, id: `${p.owner}:${p.name}` }));
   if (list.length === 0) return null;
   return (
     <section className={styles.instance} aria-label="プレハブの設定">

@@ -126,6 +126,24 @@ export function ResourcesPanel() {
         : KIND_META[it.kind].label;
   };
 
+  /** ホバーで出す文。バリアントは、元のプレハブを出す */
+  const hoverOf = (it: ResItem) => (it.variantOf ? `「${it.variantOf}」のバリアント` : undefined);
+  /** 選んだプレハブから、バリアントを作る（ADR 0085）。作ったら、詳細を出して名前を直せるようにする */
+  const makeVariant = (it: ResItem) => {
+    try {
+      setError(null);
+      const id = project.createVariant(it.id);
+      const made = project.prefab(id);
+      if (made) {
+        setCwd(project.folderOf(id));
+        setSel(id);
+        showDetail("prefab", id);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   /** ここで選んだものは、Resources にくっついた「リソースの詳細」に出す（ADR 0044） */
   const showDetail = (kind: DetailTarget["kind"], id: string) =>
     useWorkspace.setState({ resourceDetail: { kind, id }, resourceDetailOpen: true });
@@ -490,6 +508,7 @@ export function ResourcesPanel() {
                   className={styles.tile}
                   aria-label={`${it.name}（${KIND_META[it.kind].label}）`}
                   aria-pressed={isSelected(it)}
+                  title={hoverOf(it)}
                   data-drop={(it.kind === "folder" && dropping(it.id)) || undefined}
                   onClick={() => pick(it)}
                   onDoubleClick={() => open(it)}
@@ -518,6 +537,7 @@ export function ResourcesPanel() {
                   className={styles.row}
                   aria-label={`${it.name}（${KIND_META[it.kind].label}）`}
                   aria-pressed={isSelected(it)}
+                  title={hoverOf(it)}
                   data-drop={(it.kind === "folder" && dropping(it.id)) || undefined}
                   onClick={() => pick(it)}
                   onDoubleClick={() => open(it)}
@@ -550,6 +570,7 @@ export function ResourcesPanel() {
                   className={styles.tableRow}
                   aria-label={`${it.name}（${KIND_META[it.kind].label}）`}
                   aria-pressed={isSelected(it)}
+                  title={hoverOf(it)}
                   onClick={() => pick(it)}
                   onDoubleClick={() => open(it)}
                   {...dragProps(it)}
@@ -627,6 +648,16 @@ export function ResourcesPanel() {
               フォルダを消す
             </button>
           </>
+        )}
+        {selected?.kind === "prefab" && editing && (
+          <button
+            type="button"
+            className={styles.footBtn}
+            title="このプレハブを元にして、一部だけを変えたプレハブを作る"
+            onClick={() => makeVariant(selected)}
+          >
+            バリアントを作る
+          </button>
         )}
         {selected?.kind === "audio" && (
           <button
@@ -781,7 +812,12 @@ function KindIcon({ item, size, large }: { item: ResItem; size: number; large?: 
       return (
         <svg {...p} aria-hidden="true">
           <path d="M12 2.5l8.5 4.7v9.6L12 21.5l-8.5-4.7V7.2z" />
-          <path d="M12 8l4 2.2v4.4L12 17l-4-2.4v-4.4z" />
+          {item.variantOf === undefined ? (
+            <path d="M12 8l4 2.2v4.4L12 17l-4-2.4v-4.4z" />
+          ) : (
+            // バリアントの印：枝分かれの形
+            <path d="M9.5 7.5v9M9.5 12.5c4 0 5.5-1.5 5.5-4.5" />
+          )}
         </svg>
       );
     case "model":
