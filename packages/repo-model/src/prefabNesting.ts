@@ -1,11 +1,13 @@
 import type { ProjectSnapshot } from "./schema";
 
-/** from から to まで、プレハブの中のインスタンスをたどる。見つからなければ null。 */
+/**
+ * from から to まで、プレハブの中のインスタンスをたどる。見つからなければ null。
+ * いちばん上の Entity のインスタンスの印（バリアントの元。ADR 0085）も、たどる。
+ */
 export function prefabUsePath(snap: ProjectSnapshot, from: string, to: string): string[] | null {
-  const roots = new Set((snap.prefabs ?? []).map((p) => p.root));
   const uses = new Map<string, Set<string>>();
   for (const e of snap.prefabEntities ?? []) {
-    if (!e.instanceOf || roots.has(e.id)) continue;
+    if (!e.instanceOf) continue;
     const targets = uses.get(e.prefab) ?? new Set<string>();
     targets.add(e.instanceOf.prefab);
     uses.set(e.prefab, targets);
