@@ -5,6 +5,7 @@ import {
   type ProjectDoc,
   packageResourceId,
   usersOf,
+  variantBaseOf,
 } from "@tukurium/repo-model";
 
 /** Resources に並ぶものの種類 */
@@ -30,6 +31,8 @@ export interface ResItem {
   color?: string;
   /** ライブラリから来たものは、名前や置き場所を変えられない。 */
   readOnly?: boolean;
+  /** バリアント（ADR 0085）なら、元のプレハブの名前 */
+  variantOf?: string;
 }
 
 /** Built-in の KokoState をまとめて見せる、読み取り専用のフォルダ */
@@ -72,9 +75,20 @@ export function resourceItems(project: ProjectDoc): ResItem[] {
       parent: project.folderOf(m.id),
       color: m.color,
     });
-  for (const p of project.prefabs())
-    items.push({ id: p.id, kind: "prefab", name: p.name, parent: project.folderOf(p.id) });
-  const available = project.snapshotWithPackages().prefabs ?? [];
+  const withPackages = project.snapshotWithPackages();
+  const available = withPackages.prefabs ?? [];
+  for (const p of project.prefabs()) {
+    const base = variantBaseOf(withPackages, p.id);
+    items.push({
+      id: p.id,
+      kind: "prefab",
+      name: p.name,
+      parent: project.folderOf(p.id),
+      ...(base === undefined
+        ? {}
+        : { variantOf: available.find((x) => x.id === base)?.name ?? "（消えたプレハブ）" }),
+    });
+  }
   for (const dep of project.dependencies()) {
     const prefabs = available.filter((p) => p.id.startsWith(packageResourceId(dep, "")));
     if (prefabs.length === 0) continue;

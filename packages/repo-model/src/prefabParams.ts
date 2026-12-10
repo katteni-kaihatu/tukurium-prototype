@@ -37,14 +37,31 @@ export interface PrefabParamTarget {
   value: unknown;
 }
 
-/** パラメータの Entity（ルートからの ID）を、プレハブを開いたときの Entity の ID にする */
-export function paramEntityId(prefab: Pick<PrefabDef, "root">, entity: string): string {
-  return entity === "" ? prefab.root : entity;
+/**
+ * パラメータの Entity（ルートからの ID）を、プレハブを開いたときの Entity の ID にする。
+ * バリアント（ADR 0085）を開くと、元から来た Entity は「いちばん上の ID / ルートからの ID」で出る。
+ * バリアントで足した Entity は、そのままの ID。見分けるために、制作データを渡す。
+ */
+export function paramEntityId(
+  prefab: Pick<PrefabDef, "root">,
+  entity: string,
+  snap?: Pick<ProjectSnapshot, "prefabEntities">,
+): string {
+  if (entity === "") return prefab.root;
+  const root = snap?.prefabEntities?.find((e) => e.id === prefab.root);
+  if (!root?.instanceOf) return entity;
+  const head = entity.split("/")[0] ?? entity;
+  const own = snap?.prefabEntities?.some((e) => e.id === head && e.prefab === root.prefab);
+  return own ? entity : `${prefab.root}/${entity}`;
 }
 
-/** プレハブを開いたときの Entity の ID を、パラメータの Entity（ルートからの ID）にする */
+/**
+ * プレハブを開いたときの Entity の ID を、パラメータの Entity（ルートからの ID）にする。
+ * バリアントを開いたときの、元から来た Entity（「いちばん上の ID / ルートからの ID」）は、頭を外す。
+ */
 export function paramEntityPath(prefab: Pick<PrefabDef, "root">, entityId: string): string {
-  return entityId === prefab.root ? "" : entityId;
+  if (entityId === prefab.root) return "";
+  return entityId.startsWith(`${prefab.root}/`) ? entityId.slice(prefab.root.length + 1) : entityId;
 }
 
 /**
@@ -62,7 +79,7 @@ export function prefabParamResolver(
   );
   return (p) => {
     if (!prefab) return undefined;
-    const entity = entities.get(paramEntityId(prefab, p.entity));
+    const entity = entities.get(paramEntityId(prefab, p.entity, snap));
     const koko = defs.get(p.koko);
     const field = koko?.fields.find((f) => f.id === p.field);
     const values = entity?.states[p.koko];
@@ -184,9 +201,16 @@ export function prefabParamProblems(
   return out;
 }
 
-/** 新しいパラメータの名前：フィールドの名前を元に、重なるなら数字を付ける */
-export function newParamName(prefab: Pick<PrefabDef, "params">, base: string): string {
-  const used = new Set(Object.values(prefab.params ?? {}).map((p) => p.name));
+/**
+ * 新しいパラメータの名前：フィールドの名前を元に、重なるなら数字を付ける。
+ * taken は、ほかに使えない名前（バリアントが、元のプレハブから受け継いだパラメータの名前）
+ */
+export function newParamName(
+  prefab: Pick<PrefabDef, "params">,
+  base: string,
+  taken: readonly string[] = [],
+): string {
+  const used = new Set([...Object.values(prefab.params ?? {}).map((p) => p.name), ...taken]);
   if (!used.has(base)) return base;
   for (let i = 2; ; i++) if (!used.has(`${base}${i}`)) return `${base}${i}`;
 }
@@ -220,7 +244,7 @@ export function paramsBrokenBy(
       add(removal.entity);
     }
     for (const param of prefabParamList(prefab)) {
-      const entityId = paramEntityId(prefab, param.entity);
+      const entityId = paramEntityId(prefab, param.entity, snap);
       const hit =
         removal.kind === "kokostate"
           ? param.koko === removal.koko

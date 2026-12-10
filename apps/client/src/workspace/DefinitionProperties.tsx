@@ -1,5 +1,6 @@
 import type { FieldDef, KokoStateDef } from "@tukurium/eks";
 import {
+  expandPrefabForEdit,
   type GuestPolicy,
   inferCapabilities,
   isPackageResourceId,
@@ -16,6 +17,8 @@ import {
   parsePackageResourceId,
   ResourcePathIndex,
   usersOf,
+  variantBaseOf,
+  variantsOf,
 } from "@tukurium/repo-model";
 import { createContext, type ReactNode, useContext, useState } from "react";
 import {
@@ -1403,7 +1406,36 @@ function PrefabProperties({ id }: { id: string }) {
     ...project.systems().map((s) => ({ id: s.id, name: s.name })),
     ...packageSystems(packages.values()).map((s) => ({ id: s.id, name: `@${s.alias}/${s.name}` })),
   ];
-  const setSystems = (list: OutputSystem[]) => project.updatePrefab({ ...prefab, systems: list });
+  // バリアント（ADR 0085）：元のプレハブと、その System（バリアントでは外せず、「入・切」も変えられない）
+  const withPackages = project.snapshotWithPackages(useWorkspace.getState().fieldSchemas);
+  const baseId = variantBaseOf(withPackages, id);
+  const base = baseId ? project.prefab(baseId) : undefined;
+  const variants = variantsOf(withPackages, id);
+  const inheritedSystems = baseId
+    ? (expandPrefabForEdit(withPackages, baseId)?.outputs[0]?.systems ?? [])
+    : [];
+  // バリアントで足した System は、プレハブの System と、いちばん上の Entity で足したものの二つの置き場所がある。
+  // ここでは合わせて出し、変えたら、プレハブの System にまとめる
+  const topSystems = baseId
+    ? (entities.find((e) => e.id === prefab.root)?.instanceSystems ?? [])
+    : [];
+  const ownSystems = [
+    ...prefab.systems,
+    ...topSystems.filter((s) => !prefab.systems.some((x) => x.id === s.id)),
+  ].filter((s) => !inheritedSystems.some((x) => x.id === s.id));
+  const setSystems = (list: OutputSystem[]) =>
+    project.transact(() => {
+      project.updatePrefab({ ...prefab, systems: list });
+      if (topSystems.length > 0) project.setInstanceSystems(prefab.root, []);
+    });
+  const makeVariant = () =>
+    safely(() => {
+      const made = project.createVariant(id);
+      useWorkspace.setState({
+        resourceDetail: { kind: "prefab", id: made },
+        resourceDetailOpen: true,
+      });
+    });
   const setEditIn = (place: PrefabEditPlace) => {
     // 初めの設定（その場）は、書かずに持つ
     const { editIn: _old, ...rest } = prefab;
@@ -1420,10 +1452,22 @@ function PrefabProperties({ id }: { id: string }) {
       select({ kind: "entity", id: made });
     });
   const remove = () => {
-    const message =
-      instances.length > 0
-        ? `プレハブ「${prefab.name}」を消しますか？置いてある ${instances.length} 個のインスタンスは、中身のない Entity として残り、問題として出ます。`
-        : `プレハブ「${prefab.name}」を消しますか？`;
+    // 置いたインスタンス（バリアントのいちばん上は、バリアントとして数える）
+    const placed = instances.length - variants.length;
+    const message = [
+      `プレハブ「${prefab.name}」を消しますか？`,
+      placed > 0
+        ? `置いてある ${placed} 個のインスタンスは、中身のない Entity として残り、問題として出ます。`
+        : "",
+      variants.length > 0
+        ? `このプレハブを元にしたバリアントが ${variants.length} 個あります（${variants
+            .slice(0, 3)
+            .map((v) => `「${v.name}」`)
+            .join(
+              "",
+            )}${variants.length > 3 ? ` ほか ${variants.length - 3} 個` : ""}）。バリアントは残りますが、元から来た中身がなくなり、問題として出ます。`
+        : "",
+    ].join("");
     if (!confirm(message)) return;
     project.removePrefab(id);
     closeDetail();
@@ -1449,6 +1493,29 @@ function PrefabProperties({ id }: { id: string }) {
         {readOnly && (
           <p className={ui.muted}>
             ライブラリのプレハブは読むだけです。置いたインスタンスは変更できます。
+          </p>
+        )}
+        {baseId && (
+          <p className={ui.notice}>
+            「{base?.name ?? "（消えたプレハブ）"}
+            」のバリアントです。元のプレハブを直すと、ここで変えていない所に届きます。
+            {base && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className={ui.btn}
+                  onClick={() =>
+                    useWorkspace.setState({
+                      resourceDetail: { kind: "prefab", id: baseId },
+                      resourceDetailOpen: true,
+                    })
+                  }
+                >
+                  元：{base.name}
+                </button>
+              </>
+            )}
           </p>
         )}
         {error && <p className={ui.error}>{error}</p>}
@@ -1478,7 +1545,10 @@ function PrefabProperties({ id }: { id: string }) {
                 : (index.pathOf(id) ?? "（フォルダが輪になっています）"),
             ],
             ["中の Entity", `${entities.length} 個`],
-            ["インスタンス", `${instances.length} 個`],
+            ["インスタンス", `${instances.length - variants.length} 個`],
+            ...(variants.length > 0
+              ? [["バリアント", `${variants.length} 個`] as [string, string]]
+              : []),
           ]}
         />
         <div className={ui.toolbar}>
@@ -1516,6 +1586,15 @@ function PrefabProperties({ id }: { id: string }) {
           >
             アウトプットに置く
           </button>
+          <button
+            type="button"
+            className={ui.btn}
+            disabled={!canEdit}
+            title="このプレハブを元にして、一部だけを変えたプレハブを作る"
+            onClick={makeVariant}
+          >
+            バリアントを作る
+          </button>
           <button type="button" className={ui.btn} disabled={!canChange} onClick={remove}>
             プレハブを消す
           </button>
@@ -1525,21 +1604,55 @@ function PrefabProperties({ id }: { id: string }) {
       <div className={ui.section}>
         <div className={ui.sectionHead}>
           <h3 className={ui.sectionTitle}>Systems</h3>
-          <span className={ui.badge}>{prefab.systems.filter((s) => s.enabled).length} 有効</span>
+          <span className={ui.badge}>
+            {[...inheritedSystems, ...ownSystems].filter((s) => s.enabled).length} 有効
+          </span>
         </div>
         <p className={ui.muted}>
           このプレハブの System と実行順。インスタンスを置いたアウトプットで、アウトプットの System
           のあとに動きます。
         </p>
+        {inheritedSystems.length > 0 && (
+          <ul className={ui.list} aria-label="元のプレハブの System">
+            {inheritedSystems.map((s) => (
+              <li key={s.id} className={ui.item}>
+                <input
+                  type="checkbox"
+                  aria-label={`${systems.find((x) => x.id === s.id)?.name ?? s.id} を有効にする`}
+                  checked={s.enabled}
+                  disabled
+                  readOnly
+                />
+                <span className={ui.itemName}>
+                  {systems.find((x) => x.id === s.id)?.name ?? "（消えた System）"}
+                </span>
+                <span
+                  className={ui.badge}
+                  title="元のプレハブの System。バリアントでは、外す・入と切を変えることはできません"
+                >
+                  元
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
         <SystemRows
-          systems={prefab.systems}
+          systems={ownSystems}
           nameOf={(sid) => systems.find((s) => s.id === sid)?.name}
           editing={canChange}
           onChange={setSystems}
         />
-        {prefab.systems.length === 0 && <p className={ui.empty}>System がありません</p>}
+        {inheritedSystems.length + ownSystems.length === 0 && (
+          <p className={ui.empty}>System がありません</p>
+        )}
         {canChange && (
-          <SystemAdder systems={prefab.systems} choices={systems} onChange={setSystems} />
+          <SystemAdder
+            systems={[...inheritedSystems, ...ownSystems]}
+            choices={systems}
+            onChange={(list) =>
+              setSystems(list.filter((s) => !inheritedSystems.some((x) => x.id === s.id)))
+            }
+          />
         )}
       </div>
       <div className={ui.section}>

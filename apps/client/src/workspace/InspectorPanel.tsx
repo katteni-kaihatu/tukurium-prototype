@@ -16,6 +16,7 @@ import {
   packageSystems,
   paramsBrokenNote,
   prefabInstanceAddress,
+  prefabSourceStates,
 } from "@tukurium/repo-model";
 import {
   type CSSProperties,
@@ -328,6 +329,8 @@ interface TreeNode {
   changed?: boolean;
   /** 開いているプレハブの、いちばん上の Entity。消せず、動かせない */
   root?: boolean;
+  /** 開いているプレハブがバリアントなら、いちばん上の Entity に、元のプレハブの名前（ADR 0085） */
+  variantOf?: string;
 }
 
 /** Resources からプレハブをドラッグしているときの種類（Hierarchy に落とすと、インスタンスを置く） */
@@ -390,21 +393,21 @@ function Hierarchy() {
             (isInstanceRoot(e) &&
               (() => {
                 const raw = prefabInstanceAddress(snapshot, e.id)?.instance;
-                const source =
-                  e.origin &&
-                  snapshot.prefabEntities?.find(
-                    (p) => p.prefab === e.origin?.prefab && p.id === e.origin?.entity,
-                  );
+                // プレハブから受け継いだ KokoState（バリアントは、元を最後までたどる。ADR 0085）
+                const source = prefabSourceStates(snapshot, e.id);
                 return (
                   (raw !== undefined &&
                     hasEffectivePrefabOverrides(raw, (id) => shownById.get(id))) ||
                   (raw?.instanceSystems?.length ?? 0) > 0 ||
                   Object.keys(raw?.states ?? {}).some(
-                    (k) => k !== BUILTIN.Transform && !source?.states[k],
+                    (k) => k !== BUILTIN.Transform && !source?.[k],
                   )
                 );
               })()),
           root: e.id === prefab?.root,
+          ...(e.id === prefab?.root && e.origin
+            ? { variantOf: project.prefab(e.origin.prefab)?.name ?? "（消えたプレハブ）" }
+            : {}),
         }));
 
   const selectedEntity = selection?.kind === "entity" ? selection.id : null;
@@ -686,11 +689,13 @@ function Hierarchy() {
               title={
                 n.fromPrefab
                   ? `${n.name}（プレハブから来た Entity）`
-                  : n.root
-                    ? `${n.name}（プレハブのいちばん上の Entity。インスタンスの Entity が、これに当たります）`
-                    : editing
-                      ? `${n.name}（上か下で並び替え、真ん中に置くと子にする）`
-                      : n.name
+                  : n.variantOf !== undefined
+                    ? `${n.name}（「${n.variantOf}」のバリアント）`
+                    : n.root
+                      ? `${n.name}（プレハブのいちばん上の Entity。インスタンスの Entity が、これに当たります）`
+                      : editing
+                        ? `${n.name}（上か下で並び替え、真ん中に置くと子にする）`
+                        : n.name
               }
               onClick={() => {
                 setDupFor(null);
@@ -726,10 +731,16 @@ function Hierarchy() {
                   </span>
                 )}
                 <BadgeDot badge={problem} inline />
-                {n.instance !== undefined && (
-                  <span className={ui.badge} title="プレハブのインスタンス">
-                    プレハブ
+                {n.variantOf !== undefined ? (
+                  <span className={ui.badge} title={`「${n.variantOf}」のバリアント`}>
+                    バリアント
                   </span>
+                ) : (
+                  n.instance !== undefined && (
+                    <span className={ui.badge} title="プレハブのインスタンス">
+                      プレハブ
+                    </span>
+                  )
                 )}
                 {n.root && (
                   <span className={ui.badge} title="プレハブのいちばん上の Entity">
@@ -1223,15 +1234,16 @@ function EntityProperties({ id }: { id: EntityId }) {
     : "";
   const libraryInstance = instancePrefab ? packageAliasOf(project, instancePrefab) !== null : false;
   const editable = (_koko: string) => editing;
-  const sourceEntity = origin
-    ? project.prefabEntities(origin.prefab).find((e) => e.id === origin.entity)
-    : undefined;
+  // プレハブから受け継いだ KokoState（バリアントは、元を最後までたどる。ADR 0085）
+  const sourceStates = origin ? prefabSourceStates(snapshot, id) : undefined;
   const stateAdded = (koko: string) =>
     !!override?.addedStates?.[koko] ||
     (!!origin &&
       !!projectEntity?.states[koko] &&
-      !sourceEntity?.states[koko] &&
+      !sourceStates?.[koko] &&
       koko !== BUILTIN.Transform);
+  /** 開いているバリアントの、いちばん上の Entity（元のプレハブのインスタンスになっている） */
+  const variantTop = isRoot && instancePrefab !== undefined;
   const removable = (koko: string) => editing && (!origin || stateAdded(koko));
   const savedPart = (
     kind: "name" | "parent" | "order" | "state" | "field",
@@ -1471,16 +1483,19 @@ function EntityProperties({ id }: { id: EntityId }) {
         {(origin || instancePrefab) && (
           <div className={ui.section}>
             <p className={ui.notice}>
-              {inside
-                ? `プレハブ「${prefabName}」から来た Entity です。ここで変えた所は、このインスタンスだけに残ります。プレハブから来た Entity と KokoState は消せません。`
-                : `プレハブ「${instanceName || prefabName}」のインスタンスです。場所・向き・大きさは、このインスタンスの置き方です。△ はプレハブから変えた所、丸は最後の保存から変えた所です。`}
+              {variantTop
+                ? `「${instanceName}」のバリアントです。元のプレハブから来た Entity と KokoState は消せません。△ は元のプレハブから変えた所（場所・向き・大きさも含む）、丸は最後の保存から変えた所です。`
+                : inside
+                  ? `プレハブ「${prefabName}」から来た Entity です。ここで変えた所は、このインスタンスだけに残ります。プレハブから来た Entity と KokoState は消せません。`
+                  : `プレハブ「${instanceName || prefabName}」のインスタンスです。場所・向き・大きさは、このインスタンスの置き方です。△ はプレハブから変えた所、丸は最後の保存から変えた所です。`}
             </p>
             {mode === "edit" && instancePrefab && projectEntity && (
               <InstanceParamsSection
                 instance={id}
                 prefab={instancePrefab}
                 statesOf={(eid) => target.snapshot.entities.find((e) => e.id === eid)?.states}
-                isSet={(p) => instanceSetsParam(projectEntity, p)}
+                // バリアントのいちばん上は、必須のパラメータを受け継ぐだけなので、足りないとは見なさない
+                isSet={(p) => variantTop || instanceSetsParam(projectEntity, p)}
                 choices={choices}
                 disabled={!editing}
                 onChange={(eid, koko, field, v) =>
@@ -1497,7 +1512,7 @@ function EntityProperties({ id }: { id: EntityId }) {
                     // アウトプットのインスタンスから開いたら、その横に出す
                     onClick={() => openPrefab(origin.prefab, prefab ? null : origin.instance)}
                   >
-                    プレハブを開く
+                    {variantTop ? "元のプレハブを開く" : "プレハブを開く"}
                   </button>
                 )}
                 {instancePrefab && (

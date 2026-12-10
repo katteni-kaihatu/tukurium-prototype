@@ -541,6 +541,37 @@ describe("ライブラリのプレハブ（ADR 0076）", () => {
     expect(p.prefab(packageResourceId(dep, s.prefab))).toBeUndefined();
   });
 
+  it("ライブラリのプレハブからバリアントを作れ、変えた所は手元に残る（ADR 0085）", () => {
+    const s = source();
+    const doc = new ProjectDoc();
+    doc.load({ ...emptyProject("作品"), dependencies: [dep] });
+    doc.setPackagePrefabs([s.ready()]);
+    doc.setPackageKokoStates(packageKokoStates([s.ready()]));
+    const base = packageResourceId(dep, s.prefab);
+    const variant = doc.createVariant(base);
+    expect(doc.prefab(variant)?.name).toBe("的のバリアント");
+    expect(doc.folderOf(variant)).toBeNull();
+    const top = doc.prefab(variant)?.root ?? "";
+    const child = `${top}/${packageEntityId(dep, s.child)}`;
+    const koko = packageResourceId(dep, s.koko);
+    doc.setField(child, koko, "n", 20);
+    expect(doc.prefabEntity(top)?.prefabOverrides).toEqual({
+      [packageEntityId(dep, s.child)]: { states: { [koko]: { n: 20 } } },
+    });
+    const placed = doc.addInstance({ output: "out_main", prefab: variant });
+    const expanded = expandPrefabs(doc.snapshotWithPackages(), {
+      schemas: doc.prefabFieldSchemas(),
+    });
+    expect(prefabProblems(doc.snapshotWithPackages())).toEqual([]);
+    expect(
+      expanded.entities.find((e) => e.id === `${placed}/${packageEntityId(dep, s.child)}`)?.states[
+        koko
+      ]?.n,
+    ).toBe(20);
+    // ライブラリの定義は変わらない
+    expect(doc.prefab(base)?.name).toBe("的");
+  });
+
   it("ライブラリのインスタンスでも、値と追加分を変えて一つずつ戻せる", () => {
     const s = source();
     const doc = new ProjectDoc();

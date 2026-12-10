@@ -136,10 +136,15 @@ export function getPrefabOverride(
   const sourceId = address.path ? address.path.split("/").at(-1) : prefab?.root;
   const source = snap.prefabEntities?.find((e) => e.id === sourceId);
   const sourceStates = prefabValueStates(snap, source, prefab, address.path);
+  // 場所・向き・大きさは、置いたインスタンスでは置き方なので、上書きに数えない。バリアントのいちばん上
+  // （持ち主がプレハブで、そのプレハブのいちばん上の Entity）だけは、ほかのフィールドと同じに数える（ADR 0085）
+  const variantTop = isVariantTop(snap, address.instance);
   const local = Object.fromEntries(
     Object.entries(address.path === "" ? address.instance.states : {}).filter(
       ([koko, values]) =>
-        koko !== BUILTIN.Transform && sourceStates[koko] && Object.keys(values).length > 0,
+        (koko !== BUILTIN.Transform || variantTop) &&
+        sourceStates[koko] &&
+        Object.keys(values).length > 0,
     ),
   );
   const added = { ...explicit?.addedStates };
@@ -156,6 +161,64 @@ export function getPrefabOverride(
   if (Object.keys(states).length === 0) delete result.states;
   if (Object.keys(added).length === 0) delete result.addedStates;
   return Object.keys(result).length > 0 ? result : undefined;
+}
+
+/** バリアントのいちばん上の Entity か：プレハブのいちばん上の Entity で、インスタンスの印（元のプレハブ）を持つ */
+export function isVariantTop(
+  snap: Pick<ProjectSnapshot, "prefabs">,
+  e: EntityDef | PrefabEntityDef,
+): boolean {
+  return (
+    e.instanceOf !== undefined &&
+    "prefab" in e &&
+    snap.prefabs?.find((p) => p.id === e.prefab)?.root === e.id
+  );
+}
+
+/** バリアントの元のプレハブの ID（バリアントでなければ undefined） */
+export function variantBaseOf(snap: ProjectSnapshot, prefabId: string): string | undefined {
+  const def = snap.prefabs?.find((p) => p.id === prefabId);
+  return snap.prefabEntities?.find((e) => e.id === def?.root && e.prefab === prefabId)?.instanceOf
+    ?.prefab;
+}
+
+/** そのプレハブを元にしているバリアント（一段だけ） */
+export function variantsOf(snap: ProjectSnapshot, prefabId: string): PrefabDef[] {
+  return (snap.prefabs ?? []).filter((p) => variantBaseOf(snap, p.id) === prefabId);
+}
+
+/**
+ * プレハブのいちばん上の Entity の Transform（展開したもの）。バリアントが持たないフィールドは、元のものが見える。
+ * 置くときに、向きと大きさを写すのに使う。
+ */
+export function prefabRootTransform(snap: ProjectSnapshot, prefabId: string): KokoStateValues {
+  const layers: KokoStateValues[] = [];
+  const seen = new Set<string>();
+  for (let at: string | undefined = prefabId; at !== undefined && !seen.has(at); ) {
+    seen.add(at);
+    const def = snap.prefabs?.find((p) => p.id === at);
+    const root = snap.prefabEntities?.find((e) => e.id === def?.root);
+    if (!root) break;
+    layers.push(root.states[BUILTIN.Transform] ?? {});
+    at = root.instanceOf?.prefab;
+  }
+  return Object.assign({}, TRANSFORM_DEFAULTS, ...layers.reverse());
+}
+
+/**
+ * その Entity（展開した ID）が、プレハブから受け継いでいる KokoState。インスタンスの中の Entity でなければ undefined。
+ * Inspector の「元」「追加」の札と、Hierarchy の印が使う。
+ */
+export function prefabSourceStates(
+  snap: ProjectSnapshot,
+  id: EntityId,
+): Record<KokoStateId, KokoStateValues> | undefined {
+  const address = prefabInstanceAddress(snap, id);
+  if (!address) return undefined;
+  const prefab = snap.prefabs?.find((p) => p.id === address.instance.instanceOf?.prefab);
+  const sourceId = address.path ? address.path.split("/").at(-1) : prefab?.root;
+  const source = snap.prefabEntities?.find((e) => e.id === sourceId);
+  return prefabValueStates(snap, source, prefab, address.path);
 }
 
 /**

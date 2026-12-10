@@ -41,6 +41,7 @@ import {
   type PrefabOrigin,
   type PrefabParam,
   type ProjectDoc,
+  type ProjectSnapshot,
   packageKokoStates,
   paramEntityId,
   paramEntityPath,
@@ -608,7 +609,7 @@ function paramsViewer(project: ProjectDoc): (prefab: PrefabDef) => { params?: un
           .map((k) => [k.id, k]),
       ),
     };
-    return paramsOf(prefab, list, prefabParamResolver(ctx.snap, ctx.defs, prefab.id));
+    return paramsOf(prefab, list, prefabParamResolver(ctx.snap, ctx.defs, prefab.id), ctx.snap);
   };
 }
 
@@ -616,13 +617,14 @@ function paramsOf(
   prefab: PrefabDef,
   list: ReturnType<typeof prefabParamList>,
   resolve: ReturnType<typeof prefabParamResolver>,
+  snap: ProjectSnapshot,
 ): { params: unknown[] } {
   return {
     params: list.map((p) => {
       const t = resolve(p);
       return {
         name: p.name,
-        entity: paramEntityId(prefab, p.entity),
+        entity: paramEntityId(prefab, p.entity, snap),
         ...(t
           ? {
               entityName: t.entityName,
