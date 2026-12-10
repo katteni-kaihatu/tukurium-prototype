@@ -48,12 +48,15 @@ import {
   prefabInstanceAddress,
   prefabParamList,
   prefabParamResolver,
+  prefabTypeInfo,
   REF_TARGET_LABEL,
   RESOURCE_FIELD_KIND,
   ResourcePathIndex,
   reachablePackages,
   resolutionMap,
   validateName,
+  variantBaseOf,
+  variantsOf,
 } from "@tukurium/repo-model";
 import {
   buildWorld,
@@ -579,8 +582,19 @@ export interface NamedRef {
 
 export function prefabDetail(project: ProjectDoc, ref: string) {
   const prefab = prefabOf(project, ref);
+  // バリアント（ADR 0085）：元のプレハブと、元から受け継いだ System（バリアントでは外せない）
+  const snap = readableSnapshot(project);
+  const baseId = variantBaseOf(snap, prefab.id);
+  const base = baseId ? snap.prefabs?.find((p) => p.id === baseId) : undefined;
+  const inheritedSystems = baseId
+    ? (expandPrefabForEdit(snap, baseId)?.outputs[0]?.systems ?? [])
+    : [];
+  const variants = variantsOf(snap, prefab.id);
   return {
     ...prefab,
+    ...(baseId ? { variantOf: { id: baseId, name: base?.name ?? "（消えたプレハブ）" } } : {}),
+    ...(inheritedSystems.length > 0 ? { inheritedSystems } : {}),
+    ...(variants.length > 0 ? { variants: variants.map((v) => ({ id: v.id, name: v.name })) } : {}),
     ...paramsViewer(project)(prefab),
     entities: readableEntities(project)
       .filter((e) => "prefab" in e && e.prefab === prefab.id)
@@ -591,6 +605,7 @@ export function prefabDetail(project: ProjectDoc, ref: string) {
 /**
  * プレハブのパラメータ（ADR 0082）を、読める形にする。entity は、get_prefab の中の Entity の ID
  * （いちばん上の Entity なら、その ID）。指す先が消えているものは missing を付ける。
+ * バリアント（ADR 0085）が元のプレハブから受け継いだものは、先に並べ、inheritedFrom（元のプレハブの名前）を付ける。
  */
 function paramsViewer(project: ProjectDoc): (prefab: PrefabDef) => { params?: unknown[] } {
   // 制作データと KokoState の一覧は、一度だけ読む（get_project では、プレハブの数だけ呼ぶため）
@@ -599,7 +614,8 @@ function paramsViewer(project: ProjectDoc): (prefab: PrefabDef) => { params?: un
     | undefined;
   return (prefab) => {
     const list = prefabParamList(prefab);
-    if (list.length === 0) return {};
+    const variant = (project.prefabEntity(prefab.root) ?? undefined)?.instanceOf !== undefined;
+    if (list.length === 0 && !variant) return {};
     ctx ??= {
       snap: readableSnapshot(project),
       defs: new Map(
@@ -609,13 +625,26 @@ function paramsViewer(project: ProjectDoc): (prefab: PrefabDef) => { params?: un
           .map((k) => [k.id, k]),
       ),
     };
-    return paramsOf(prefab, list, prefabParamResolver(ctx.snap, ctx.defs, prefab.id), ctx.snap);
+    const resolve = prefabParamResolver(ctx.snap, ctx.defs, prefab.id);
+    const snap = ctx.snap;
+    const inherited = variant
+      ? (prefabTypeInfo(snap, ctx.defs, prefab.id)?.params ?? [])
+          .filter((p) => p.owner !== prefab.id)
+          .map((p, order) => ({
+            ...p,
+            id: `${p.owner}:${p.name}`,
+            order,
+            inheritedFrom: snap.prefabs?.find((x) => x.id === p.owner)?.name ?? p.owner,
+          }))
+      : [];
+    if (inherited.length + list.length === 0) return {};
+    return paramsOf(prefab, [...inherited, ...list], resolve, snap);
   };
 }
 
 function paramsOf(
   prefab: PrefabDef,
-  list: ReturnType<typeof prefabParamList>,
+  list: (ReturnType<typeof prefabParamList>[number] & { inheritedFrom?: string })[],
   resolve: ReturnType<typeof prefabParamResolver>,
   snap: ProjectSnapshot,
 ): { params: unknown[] } {
@@ -635,6 +664,7 @@ function paramsOf(
           : { kokostate: p.koko, field: p.field, missing: true }),
         required: p.required,
         ...(p.description ? { description: p.description } : {}),
+        ...(p.inheritedFrom ? { inheritedFrom: p.inheritedFrom } : {}),
       };
     }),
   };
@@ -662,11 +692,32 @@ function toParams(
   const snap = readableSnapshot(project);
   const entities = expandPrefabForEdit(snap, prefab.id)?.entities ?? [];
   const prev = prefabParamList(prefab);
+  // バリアントは、元のプレハブのパラメータを受け継ぐ。同じ名前は使えない（ADR 0085）
+  const inherited = new Set(
+    (
+      prefabTypeInfo(
+        snap,
+        new Map(
+          project
+            .registry()
+            .all()
+            .map((k) => [k.id, k]),
+        ),
+        prefab.id,
+      )?.params ?? []
+    )
+      .filter((p) => p.owner !== prefab.id)
+      .map((p) => p.name),
+  );
   const seen = new Set<string>();
   const out: Record<string, PrefabParam> = {};
   specs.forEach((spec, order) => {
     const name = spec.name.trim();
     if (name === "") throw new AgentError("パラメータの名前が空です");
+    if (inherited.has(name))
+      throw new AgentError(
+        `パラメータ「${name}」は、元のプレハブから受け継いでいます。バリアントの params には、バリアントで足すものだけを書いてください`,
+      );
     if (seen.has(name)) throw new AgentError(`同じ名前のパラメータ「${name}」が二つあります`);
     seen.add(name);
     const entity =
@@ -1005,6 +1056,10 @@ function showPrefabInstancePlan(plan: PrefabInstancePlan) {
     prefab: plan.prefab,
     prefabName: plan.prefabName,
     owner: plan.owner,
+    // 適用・書き戻しが届いた所（ほかのインスタンスの数と、バリアントの名前）
+    ...(plan.reach ? { reach: plan.reach } : {}),
+    // バリアントのいちばん上で、元とのつながりを切ったとき：切った元と、型に当てはまらなくなったフィールドの数
+    ...(plan.cut ? { cut: plan.cut } : {}),
     changes: plan.changes,
     moved: plan.moved,
     rewrites: plan.rewrites,
@@ -1025,6 +1080,29 @@ export function unpackPrefabInstance(project: ProjectDoc, ref: string) {
   return showPrefabInstancePlan(
     project.unpackPrefabInstance(e.id, { schemas: projectSchemas(project) }),
   );
+}
+
+/** バリアントを作る（ADR 0085）：元のプレハブと同じ中身で、一部だけを変えられるプレハブ */
+export function createVariant(project: ProjectDoc, args: { prefab: string; name?: string }) {
+  const base = prefabOf(project, args.prefab);
+  return prefabDetail(project, project.createVariant(base.id, args.name));
+}
+
+/** インスタンスで変えたことから、バリアントを作る。インスタンスは、作ったバリアントのインスタンスになる */
+export function saveInstanceAsVariant(
+  project: ProjectDoc,
+  args: { entity: string; name?: string },
+) {
+  const e = editableEntity(project, args.entity);
+  const plan = project.saveInstanceAsVariant(
+    e.id,
+    args.name ?? project.variantNameForInstance(e.id),
+    { schemas: projectSchemas(project) },
+  );
+  return {
+    ...showPrefabInstancePlan(plan),
+    variant: plan.variant ? prefabDetail(project, plan.variant.id) : undefined,
+  };
 }
 
 interface FieldSpec {
@@ -1963,6 +2041,9 @@ export function guide(): string {
     "- place_prefab でアウトプットに何個でも置ける。プレハブの中身を変えると、同じプレハブから置いたものにも届く。ライブラリのプレハブの中身は変えられない。",
     "- get_project / get_entities には、展開した Entity の ID と、元のプレハブを表す origin が出る。update_entity で中のフィールド・親・並び順を変えられる。元の Entity や KokoState は消せない。duplicate_entity はインスタンスの複製も扱う。",
     "- revert_prefab_change で変更を一つずつ戻す。apply_prefab_instance は確認なしで変更をプレハブへ適用する。ライブラリのプレハブには適用できない。unpack_prefab_instance はつながりを切り、ふつうの Entity に戻す。",
+    "- バリアント：元のプレハブと同じ中身で、一部だけを変えたプレハブ。create_variant で元のプレハブから作るか、save_instance_as_variant で、置いたインスタンスで変えた所から作る（元のプレハブは変わらず、そのインスタンスは、作ったバリアントのインスタンスになる）。元を直すと、バリアントで変えていない所に届く。",
+    "- バリアントの中身：get_prefab の variantOf が元のプレハブ。entities には、元から来た Entity が「いちばん上の Entity の ID/元の Entity の ID」で出る。update_entity で値を変えると、バリアントの上書きになる（overrides に出る。revert_prefab_change で戻せる）。元から来た Entity と KokoState は消せない。create_entity の prefab で、バリアントだけの子を足せる。inheritedSystems と、params の inheritedFrom が付いたものは、元から受け継いだもので、バリアントでは変えられない。",
+    "- バリアントのいちばん上の Entity に apply_prefab_instance を使うと、バリアントで変えた所を元のプレハブへ書き戻す（返り値の reach が、届いた所）。unpack_prefab_instance を使うと、元とのつながりを切る（元から来た中身を、バリアントの中へ写す）。置いたバリアントのインスタンスに unpack_prefab_instance を使うと、元のプレハブのインスタンスになる。",
     "- パラメータ（外から受け取る値）：update_prefab の params で、プレハブの中のフィールドを一つずつ指して名前を付ける（required で必須）。置いたインスタンスには set_prefab_params で名前ごとに値を入れる。必須のパラメータが空のインスタンスは check で問題になる。いちばん上の Entity の Transform を指すパラメータは、インスタンスの置き方（作る場所）になる。",
     '- スクリプトから作る・消す：System で `import Bullet from "./Bullet.prefab";`（パスは get_project の prefabs の path）と書き、`const b = Prefab.spawn(Bullet, { Speed: 20 });` で作る。渡せるのはパラメータだけで、名前・型・必須の抜けは型エラーになる。作れないと undefined が返るので確かめて使う。消すのは `Prefab.destroy(b)`（Prefab.spawn で作ったものだけ）。作ったインスタンスは、同じ呼び出しの中で Query に合えばハンドラが呼ばれる。',
     "- 作れるのは、その System が依存でたどれるプレハブ（import したもの・フィールドの値に入れたものなど）だけ。実行中に作れる Entity は、置いた物ごとに 1000 個まで。プレハブの System は、アウトプットにインスタンスがなくても、作ったインスタンスで動く。",
