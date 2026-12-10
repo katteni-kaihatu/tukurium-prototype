@@ -130,6 +130,8 @@ Tukurium の MCP を使って制作してください。
 - プレハブは `create_prefab` で作り、`make_prefab_from_entity` で既存の Entity からも作れます。`place_prefab` でアウトプットや別のプレハブへ置き、中身は Entity の編集用の道具で変えます。`get_prefab` で中身を確認し、`update_prefab` で設定（パラメータを含む）を変えます。
 - **プレハブのパラメータ**は `update_prefab` の `params` で決め、置いたインスタンスには `set_prefab_params` で値を入れます。KokoState のフィールドの型でプレハブを使うときは、`create_kokostate` / `update_kokostate` の `prefabImports` でプレハブを import します（ADR 0082）。スクリプトからは `Prefab.spawn` / `Prefab.destroy` で作る・消すことができます。
 - インスタンスやそれを含む Entity は `duplicate_entity` で複製します。`revert_prefab_change` でインスタンスの変更を個別に戻せます。`apply_prefab_instance` は確認画面を出さずに元のプレハブへ適用します。`unpack_prefab_instance` は一段だけリンクを解除し、内側のインスタンスを残します。ライブラリの定義へは適用できません。
+- **バリアント**（元のプレハブの一部だけを変えたプレハブ。ADR 0085）は、`create_variant` で元のプレハブから作るか、`save_instance_as_variant` で、置いたインスタンスで変えた所から作ります。`get_prefab` の `variantOf` が元のプレハブで、元から来た Entity は「いちばん上の Entity の ID/元の Entity の ID」で出ます。`update_entity` で変えた値は、バリアントの上書きになります。`inheritedSystems` と、`params` の `inheritedFrom` が付いたものは、元から受け継いだもので、バリアントでは変えられません。
+- バリアントのいちばん上の Entity に `apply_prefab_instance` を使うと、バリアントで変えた所を元のプレハブへ書き戻します（返り値の `reach` が、届いた所）。`unpack_prefab_instance` を使うと、元とのつながりを切ります。置いたバリアントのインスタンスに `unpack_prefab_instance` を使うと、元のプレハブのインスタンスになります。
 - **素材（import_asset）は、人が上げるときと同じ置き場に入ります。** GLB・PNG・JPEG・WebP・MP3・OGG・WAV で、1 つ 20MB までです。材質の色のテクスチャは、その画像の名前か ID で付けます。
 - **視点の確認（preview）は、ブラウザでワークスペースを開いている人の画面を撮ります。** 再生中なら再生のホスト、編集中なら開いている人です。開いている人がいないときは撮れません。
 - **サーバーを更新すると、セッションは消えます。** そのときは、もう一度セッションを作り、エージェントに新しい ID を伝えてください（作ったものはワークスペースに残ります）。

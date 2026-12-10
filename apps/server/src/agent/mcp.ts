@@ -328,6 +328,37 @@ export function createAgentMcp(hub: Hub, repos: RepoService | null, assets: Asse
     (args) => run(() => T.setPrefabParams(T.writable(agent), args)),
   );
   reg(
+    "create_variant",
+    {
+      title: "バリアントを作る",
+      description:
+        "元のプレハブと同じ中身で、一部だけを変えられるプレハブ（バリアント）を作る。元を直すと、バリアントで変えていない所に届く。中身は get_prefab で読み、update_entity で値を変える（上書きになる）。ライブラリのプレハブからも作れる",
+      inputSchema: {
+        prefab: z.string().describe("元のプレハブの ID か名前"),
+        name: z.string().min(1).max(64).optional().describe("省くと「<元の名前>のバリアント」"),
+      },
+    },
+    (args) => run(() => T.createVariant(T.writable(agent), args)),
+  );
+  reg(
+    "save_instance_as_variant",
+    {
+      title: "インスタンスからバリアントを作る",
+      description:
+        "インスタンスで変えた所（上書き・足した KokoState・足した子・System）から、確認なしでバリアントを作る。元のプレハブは変わらない。インスタンスは、作ったバリアントのインスタンスになる。バリアントのいちばん上の Entity には使えない",
+      inputSchema: {
+        entity: z.string().describe("インスタンスのいちばん上の Entity"),
+        name: z
+          .string()
+          .min(1)
+          .max(64)
+          .optional()
+          .describe("省くと、インスタンスの名前（重なるなら「<元の名前>のバリアント」）"),
+      },
+    },
+    (args) => run(() => T.saveInstanceAsVariant(T.writable(agent), args)),
+  );
+  reg(
     "make_prefab_from_entity",
     {
       title: "Entity をプレハブにする",
@@ -438,7 +469,7 @@ export function createAgentMcp(hub: Hub, repos: RepoService | null, assets: Asse
     {
       title: "変更をプレハブに適用する",
       description:
-        "インスタンスで変えた所を、確認なしでプレハブへ書き戻し、ほかのインスタンスにも反映する。置き方は適用しない。ライブラリのプレハブには適用できない",
+        "インスタンスで変えた所を、確認なしでプレハブへ書き戻し、ほかのインスタンスとバリアントにも反映する（届いた所は reach）。置き方は適用しない。ライブラリのプレハブには適用できない。バリアントのいちばん上の Entity に使うと、バリアントで変えた所を、元のプレハブへ書き戻す",
       inputSchema: { entity: z.string() },
     },
     ({ entity }) => run(() => T.applyPrefabInstance(T.writable(agent), entity)),
@@ -448,7 +479,7 @@ export function createAgentMcp(hub: Hub, repos: RepoService | null, assets: Asse
     {
       title: "ふつうの Entity に戻す",
       description:
-        "選んだインスタンスとプレハブのつながりを切る。見た目・System・参照を保ち、中の入れ子はインスタンスのまま残す",
+        "選んだインスタンスとプレハブのつながりを切る。見た目・System・参照を保ち、中の入れ子はインスタンスのまま残す。バリアントのインスタンスは、元のプレハブのインスタンスになる。バリアントのいちばん上の Entity に使うと、元とのつながりを切る",
       inputSchema: { entity: z.string() },
     },
     ({ entity }) => run(() => T.unpackPrefabInstance(T.writable(agent), entity)),

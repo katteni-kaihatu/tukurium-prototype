@@ -21,7 +21,7 @@ import {
   prefabParamProblems,
   prefabParamResolver,
 } from "./prefabParams";
-import { prefabChain, prefabTypeInfo } from "./prefabTypes";
+import { prefabChain, prefabFitsType, prefabInstanceFitsType, prefabTypeInfo } from "./prefabTypes";
 import { ProjectDoc } from "./projectDoc";
 import { emptyProject } from "./samples";
 import type { EntityDef, PrefabEntityDef, PrefabEntityOverride, ProjectSnapshot } from "./schema";
@@ -1305,5 +1305,36 @@ describe("つながりを切る・バリアントのインスタンスを戻す"
       // バリアントは変わらない
       expect(doc.prefabEntities(hardPrefab).length).toBe(2);
     }
+  });
+});
+
+describe("型の当てはまり（ADR 0082）：画面で作ったバリアント", () => {
+  it("インスタンス型にはいつも当てはまり、プレハブ型には、必須のパラメータを足していなければ当てはまる", () => {
+    const { doc, target, core, link } = fixture();
+    const hard = doc.createVariant(target, "固い的");
+    const defs = () =>
+      new Map(
+        doc
+          .registry()
+          .all()
+          .map((k) => [k.id, k]),
+      );
+    const info = (id: string) => {
+      const found = prefabTypeInfo(doc.snapshot(), defs(), id);
+      if (!found) throw new Error("プレハブがありません");
+      return found;
+    };
+    expect(prefabFitsType(info(hard), info(target))).toBe(true);
+    expect(prefabInstanceFitsType(info(hard), info(target))).toBe(true);
+    // 元の型は、バリアントの型に当てはまらない
+    expect(prefabFitsType(info(target), info(hard))).toBe(false);
+    const def = doc.prefab(hard);
+    if (!def) throw new Error("プレハブがありません");
+    const param = { name: "Hp", entity: core, koko: link, field: "hp", order: 0 };
+    doc.updatePrefab({ ...def, params: { p: { ...param, required: false } } });
+    expect(prefabFitsType(info(hard), info(target))).toBe(true);
+    doc.updatePrefab({ ...def, params: { p: { ...param, required: true } } });
+    expect(prefabFitsType(info(hard), info(target))).toBe(false);
+    expect(prefabInstanceFitsType(info(hard), info(target))).toBe(true);
   });
 });

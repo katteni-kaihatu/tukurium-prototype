@@ -918,6 +918,53 @@ export default system({
     await expect(
       call("create_entity", { name: "誤り", prefab: prefab.id, output: "射撃場" }),
     ).rejects.toThrow(/同時/);
+    // バリアント（ADR 0085）：元から作り、上書きし、置く。インスタンスからも作り、書き戻し、切る。
+    const variant = await call("create_variant", { prefab: prefab.id });
+    expect(variant).toMatchObject({
+      name: "回転部品のバリアント",
+      variantOf: { id: prefab.id, name: "回転部品" },
+      inheritedSystems: [{ enabled: true }],
+    });
+    expect((await call("get_prefab", { prefab: prefab.id })).variants).toEqual([
+      { id: variant.id, name: "回転部品のバリアント" },
+    ]);
+    const variantChild = `${variant.root}/${child.id}`;
+    expect(variant.entities.map((e: { id: string }) => e.id)).toContain(variantChild);
+    await call("update_entity", { entity: variantChild, states: { Spinner: { speed: 5 } } });
+    expect((await call("get_entity", { entity: variantChild })).overrides).toMatchObject({
+      states: expect.anything(),
+    });
+    const slow = await call("place_prefab", { prefab: variant.id, name: "おそい部品" });
+    expect(
+      (await call("get_entity", { entity: `${slow.id}/${child.id}` })).states.Spinner.speed,
+    ).toBe(5);
+    await call("update_entity", {
+      entity: `${slow.id}/${child.id}`,
+      states: { Spinner: { speed: 3 } },
+    });
+    const saved = await call("save_instance_as_variant", { entity: slow.id });
+    expect(saved.variant).toMatchObject({
+      name: "おそい部品",
+      variantOf: { id: variant.id },
+    });
+    expect((await call("get_entity", { entity: slow.id })).instanceOf.prefab).toBe(
+      saved.variant.id,
+    );
+    await expect(call("save_instance_as_variant", { entity: saved.variant.root })).rejects.toThrow(
+      /いちばん上/,
+    );
+    // 書き戻す：「おそい部品」の上書きが、元の「回転部品のバリアント」へ移る
+    const back = await call("apply_prefab_instance", { entity: saved.variant.root });
+    expect(back).toMatchObject({ prefab: variant.id, reach: { instances: 0, variants: [] } });
+    expect((await call("get_entity", { entity: variantChild })).states.Spinner.speed).toBe(3);
+    // 切る：「おそい部品」は「回転部品」のバリアントになる
+    const cutPlan = await call("unpack_prefab_instance", { entity: saved.variant.root });
+    expect(cutPlan.cut).toMatchObject({ base: variant.id, still: "回転部品" });
+    expect((await call("get_prefab", { prefab: saved.variant.id })).variantOf.id).toBe(prefab.id);
+    expect(
+      (await call("get_entity", { entity: `${slow.id}/${child.id}` })).states.Spinner.speed,
+    ).toBe(3);
+    expect(await call("check")).toBe("問題はありません");
     // 変換は、親の ID を保ち、子の対応とコード中の注意を返す。
     const origin = await call("create_entity", { name: "変換元", states: { Transform: {} } });
     const originalChild = await call("create_entity", {
